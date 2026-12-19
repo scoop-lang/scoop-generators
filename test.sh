@@ -20,7 +20,7 @@ for name in codec cli db; do
     "$driver" build "$name" --release -o "$bin/scoop-$name-generator$suffix" "$@"
 done
 
-# The toolchain also ships implementations of these names. Always select our executables.
+# Test the executables built above.
 set -- "$@" --release \
     --generator "scoop.codec=$bin/scoop-codec-generator$suffix" \
     --generator "scoop.cli=$bin/scoop-cli-generator$suffix" \

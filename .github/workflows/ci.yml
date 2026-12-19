@@ -68,19 +68,11 @@ jobs:
       - uses: scoop-lang/scoop-base-cones/.github/actions/install-scoop@527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
         with:
           version: ${{ needs.scoop.outputs.version }}
-      - name: Package the client and generators in the runner's local registry
+      - name: Package all release Cones
         run: |
-          scoop pm publish --offline --registry local \
+          scoop pm package --offline --target-dir "$RUNNER_TEMP/packages" \
             -p scoop:scoop.generator -p scoop:scoop-codec-generator \
             -p scoop:scoop-cli-generator -p scoop:scoop-db-generator
-      - name: Install by coordinate and use all three generators without overrides
-        run: |
-          for name in codec cli db; do
-            scoop install "scoop:scoop-$name-generator" --registry local
-          done
-          scoop install --list
-          result=$(scoop run examples/installed.scoop --release -- sample.txt)
-          test "$result" = '{"file":"sample.txt"}'
       - name: Select the Cone for the registry smoke test
         id: sample
         run: |

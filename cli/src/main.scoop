@@ -6,7 +6,7 @@ import scoop.generator.source.*
 import scoop.json.*
 
 fun main() {
-    runGenerator(["scoop.generator.cli", "scoop.cli"]) { ctx -> generate(ctx) }
+    runGenerator("scoop.cli") { ctx -> generate(ctx) }
 }
 
 private fun generate(ctx: GeneratorContext): String? {

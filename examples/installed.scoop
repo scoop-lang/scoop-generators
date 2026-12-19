@@ -7,9 +7,9 @@ import scoop.db.row.*
 import scoop.json.Json
 
 struct Options(@CliArgument(position = 0L) @Serialize(rename = "file") val path: String) {
-    @GenerateWith("scoop.generator.cli", ["CliArguments<Options>"])
-    @GenerateWith("scoop.generator.db", ["RowWriter<Options>", "RowReader<Options>"])
-    @GenerateWith("scoop.generator.codec", ["ValueEncoder<Options>"])
+    @GenerateWith("scoop.cli", ["CliArguments<Options>"])
+    @GenerateWith("scoop.db", ["RowWriter<Options>", "RowReader<Options>"])
+    @GenerateWith("scoop.codec", ["ValueEncoder<Options>"])
     companion object :
         CliArguments<Options>,
         RowWriter<Options>,

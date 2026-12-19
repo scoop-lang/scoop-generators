@@ -6,7 +6,7 @@ import scoop.collections.*
 import scoop.json.*
 
 fun main() {
-    runGenerator(["scoop.generator.db", "scoop.db"]) { ctx -> Some(generate(ctx)) }
+    runGenerator("scoop.db") { ctx -> Some(generate(ctx)) }
 }
 
 private fun generate(ctx: GeneratorContext): String {
