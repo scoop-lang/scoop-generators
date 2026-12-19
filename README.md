@@ -102,7 +102,7 @@ scoop run app --release --generator "demo.name=$PWD/demo-name"
 
 ## CI 与发布
 
-[CI](.github/workflows/ci.yml) 在推送到 `main` 和拉取请求时运行，在 Linux x86-64、Linux ARM64、macOS ARM64 和 Windows x86-64 上执行 `test.sh`。Windows 使用 Git Bash、`sco` 和 MSVC 开发环境。打包作业检查四个发行包，并用协议客户端验证本地模拟的注册表发布。
+[CI](.github/workflows/ci.yml) 在推送到 `main` 和拉取请求时运行，在 Linux x86-64、Linux ARM64、macOS ARM64 和 Windows x86-64 上执行 `test.sh`。Windows 使用 Git Bash、`sco` 和 MSVC 开发环境。`scoop.cli` 0.1.1 的注册表版本未列出 Linux ARM64，该任务从固定提交构建 `scoop.std` 和 `scoop.cli`，再通过 `--cone-path` 运行相同的全部测试。打包作业检查四个发行包，并用协议客户端验证本地模拟的注册表发布。
 
 [Release](.github/workflows/release.yml) 沿用 Scoop 的单包标签。手工运行仅生成候选包。只有推送与清单版本匹配的标签才会上传到注册表。标签对应的提交已有成功的主分支 CI 时会复用该结果。集成测试 Cone 不发布。
 
