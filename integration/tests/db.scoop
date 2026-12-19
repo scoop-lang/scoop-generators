@@ -1,0 +1,57 @@
+package scoop.generator.integration
+
+import scoop.db.row.*
+import scoop.test.*
+
+private struct Entry(
+    val data: Array<Byte>,
+    val flags: Array<Boolean?>,
+    @DbColumn(required = true) val version: Int? = Some(1)
+) {
+    @GenerateWith("scoop.db", ["RowWriter<Entry>", "RowReader<Entry>"])
+    companion object : RowWriter<Entry>, RowReader<Entry>
+}
+
+private struct Log<T>(val payload: Entry, val tag: T, val label: String? = Some("default"))
+
+@GenerateWith("scoop.db", ["RowWriter<Log<T>>", "RowReader<Log<T>>"])
+private class LogMapping<T>(private val tagCodec: ColumnCodec<T>) :
+    RowWriter<Log<T>>,
+    RowReader<Log<T>>
+
+private object Offset : ColumnCodec<Long> {
+    public override fun toValue(value: Long): RowValue = RowValue.Signed(value + 5L)
+    public override fun fromValue(cell: RowCell): Long = cell.readLong() - 5L
+}
+
+@Test
+private class RowTests {
+    @Test
+    fun binaryAndOptionalElements() {
+        val value = Entry([1.toByte(), (-1).toByte()], [Some(false), None], None)
+        val row = Rows.encodeToRow(value, Entry.Companion)
+        assertEquals((-1).toByte(), RowCell(row.get("data")).readBytes()[1L])
+        assertTrue(RowCell(row.get("version")).isNull())
+        val decoded = Rows.decodeFromRow(row, Entry.Companion)
+        assertTrue(decoded.version == None)
+        assertTrue(decoded.flags[0L] == Some(false))
+        assertTrue(decoded.flags[1L] == None)
+        val partial = row.select([ColumnSelection("data", 0L), ColumnSelection("flags", 1L)])
+        val error = assertFailsWith<RowMappingException> {
+            val _ = Rows.decodeFromRow(partial, Entry.Companion)
+        }
+        assertEquals("/version", error.path)
+    }
+
+    @Test
+    fun nestedAndInjected() {
+        val mapping = LogMapping<Long>(Offset)
+        val row = Rows.encodeToRow(Log<Long>(Entry([], [], Some(7)), 3L, None), mapping)
+        assertEquals(8L, RowCell(row.get("tag")).readLong())
+        assertTrue(row.schema.indexOf("label") == None)
+        val decoded = Rows.decodeFromRow(row, mapping)
+        assertEquals(3L, decoded.tag)
+        assertTrue(decoded.payload.version == Some(7))
+        assertTrue(decoded.label == Some("default"))
+    }
+}

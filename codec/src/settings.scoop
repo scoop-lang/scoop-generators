@@ -1,0 +1,72 @@
+package scoop.generator.codec
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+internal struct Settings(
+    val rename: String = "",
+    val required: Boolean = false,
+    val emitNull: Boolean = false,
+    val ignore: Boolean = false
+) {
+    fun wire(name: String): String = if (rename == "") name else rename
+}
+
+private fun settingsOf(annotation: JsonValue?, variant: Boolean, optional: Boolean): Settings {
+    val a = annotation ?: return Settings()
+    val args = a.items("arguments")
+    val location = Some(a.field("origin"))
+    if (args.size != 4L)
+        throw GenerationError("expected the core Serialize annotation parameters", location)
+    val config = Settings(
+        args[0L].field("value").text("value"),
+        args[1L].field("value").field("value").asBoolean(),
+        args[2L].field("value").field("value").asBoolean(),
+        args[3L].field("value").field("value").asBoolean()
+    )
+    if (config.ignore && (config.rename != "" || config.emitNull || config.required))
+        throw GenerationError(
+            "Serialize ignore cannot be combined with rename, required, or emitNull",
+            location
+        )
+    if (variant && (config.ignore || config.required || config.emitNull))
+        throw GenerationError("Serialize on an enum variant only accepts rename", location)
+    if (config.emitNull && !optional)
+        throw GenerationError(
+            "Serialize emitNull requires a field declared as core Option",
+            location
+        )
+    return config
+}
+
+internal fun Codec.settings(slot: Slot): Settings = settingsOf(
+    slot.annotation(serialize),
+    false,
+    slot.declared.isDeclaration(option)
+)
+
+internal fun Codec.variantName(variant: JsonValue, seen: HashSet<String>): String {
+    val annotation = variant
+        .items("annotations")
+        .find { a -> a.text("annotation") == serialize.value }
+    val name = settingsOf(annotation, true, false).wire(variant.text("name"))
+    if (!seen.add(name))
+        throw GenerationError(f"duplicate variant name `${name}`", Some(variant.field("origin")))
+    return name
+}
+
+internal fun Codec.payload(members: Members, variant: JsonValue): List<Slot> {
+    val slots = members.variantSlots(variant)
+    if (variant.text("style") == "positional") {
+        for (slot in slots) {
+            val annotation = slot.annotation(serialize) ?: continue
+            throw GenerationError(
+                "Serialize requires a named field",
+                Some(annotation.field("origin"))
+            )
+        }
+    }
+    return slots
+}

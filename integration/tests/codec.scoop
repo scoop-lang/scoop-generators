@@ -1,0 +1,79 @@
+package scoop.generator.integration
+
+import scoop.json.Json
+import scoop.test.*
+
+private enum Event {
+    @Serialize(rename = "done") Finished,
+    Moved(String, Int),
+    Tagged {name: String, count: Int}
+    @GenerateWith("scoop.codec", ["ValueEncoder<Event>", "ValueDecoder<Event>"])
+    companion object : ValueEncoder<Event>, ValueDecoder<Event>
+}
+
+private class Node(val value: Int, val next: Node? = None) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Node>", "ValueDecoder<Node>"])
+    companion object : ValueEncoder<Node>, ValueDecoder<Node>
+}
+
+private struct Envelope<T>(val pair: (T, Array<T>))
+
+@GenerateWith("scoop.codec", ["ValueDecoder<Envelope<T>>"])
+private class EnvelopeDecoder<T>(private val codec: ValueDecoder<T>) : ValueDecoder<Envelope<T>>
+
+private struct Defaults(
+    val port: Int = 80,
+    val next: Int = port + 1,
+    val route: String? = Some("home"),
+    @Serialize(emitNull = true) val note: String? = None
+) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Defaults>", "ValueDecoder<Defaults>"])
+    companion object : ValueEncoder<Defaults>, ValueDecoder<Defaults>
+}
+
+@Test
+private class CodecTests {
+    @Test
+    fun variantShapes() {
+        for (
+            text in [
+                "{\"done\":{}}",
+                "{\"Moved\":[\"x\",3]}",
+                "{\"Tagged\":{\"name\":\"雪\",\"count\":5}}"
+            ]
+        ) {
+            val event = Json.decodeFromString(text, Event.Companion)
+            assertEquals(text, Json.encodeToString(event, Event.Companion))
+        }
+        assertFailsWith<DecodingException> {
+            val _ = Json.decodeFromString("{\"unknown\":{}}", Event.Companion)
+        }
+    }
+
+    @Test
+    fun recursiveClass() {
+        val text = "{\"value\":1,\"next\":{\"value\":2}}"
+        val node = Json.decodeFromString(text, Node.Companion)
+        assertEquals(2, node.next!!.value)
+        assertEquals(text, Json.encodeToString(node, Node.Companion))
+    }
+
+    @Test
+    fun nestedGenericDependency() {
+        val offset = ValueDecoderFunction<Int> { input -> Int.Companion.decode(input) + 1 }
+        val value = Json.decodeFromString("{\"pair\":[1,[2,3]]}", EnvelopeDecoder<Int>(offset))
+        assertEquals(2, value.pair._1)
+        assertEquals(4, value.pair._2[1L])
+    }
+
+    @Test
+    fun absentAndExplicitNull() {
+        val absent = Json.decodeFromString("{\"port\":90}", Defaults.Companion)
+        assertEquals(91, absent.next)
+        assertTrue(absent.route == Some("home"))
+        val text = "{\"port\":90,\"next\":91,\"route\":null,\"note\":null}"
+        val explicit = Json.decodeFromString(text, Defaults.Companion)
+        assertTrue(explicit.route == None)
+        assertEquals(text, Json.encodeToString(explicit, Defaults.Companion))
+    }
+}

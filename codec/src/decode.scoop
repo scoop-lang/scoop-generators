@@ -1,0 +1,126 @@
+package scoop.generator.codec
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+internal fun Codec.decode(body: Body, decoder: String) {
+    val kind = targetKind()
+    if (kind == "tuple") {
+        body.line("return " + readTuple(body, target, decoder))
+        return
+    }
+    val members = targetMembers()
+    val name = names.spelling(target)
+    val opt = names.core("Option")
+    if (kind == "enum") {
+        val exception = names.core("DecodingException")
+        val outer = body.save(decoder + ".keyed()")
+        val keys = body.save(outer + ".keys")
+        body
+            .line(
+                f"if (${keys}.size != 1L) { throw ${exception}(${
+                    decoder
+                }.path, \"expected exactly one enum variant\") }"
+            )
+        val key = body.save(keys + "[0L]")
+        body.line(f"when (${key}) {")
+        val seen = HashSet<String>()
+        for (variant in members.variants) {
+            val wire = variantName(variant, seen)
+            body.line(f"case ${literal(wire)} -> {")
+            val child = body.save(f"${outer}.required(${key})")
+            val style = variant.text("style")
+            val keyed = style != "positional"
+            val args = readFields(body, child, keyed, payload(members, variant))
+            body.line(outer + ".end()")
+            val constructor = name + "." + ident(variant.text("name"))
+            if (style == "unit")
+                body.line("return " + constructor)
+            else
+                body.construct(constructor, keyed, args, opt)
+            body.line("}")
+        }
+        body.line(f"else -> { throw ${exception}(${decoder}.path, \"unknown enum variant\") }\n}")
+    } else {
+        val slots = members.primary(true)
+        for (slot in members.stored()) {
+            if (!slots.any { item -> item.mapped && item.name == slot.name } &&
+                !settings(slot).ignore
+            )
+                throw GenerationError(
+                    f"automatic decode requires stored property `${
+                        slot.name
+                    }` to be a primary constructor parameter or Serialize(ignore = true)",
+                    Some(slot.origin)
+                )
+        }
+        val args = readFields(body, decoder, true, slots)
+        body.construct(name, true, args, opt)
+    }
+}
+
+private fun Codec.readFields(body: Body, decoder: String, keyed: Boolean, slots: List<Slot>): List<
+    (String, Argument)
+> {
+    val args = ArrayList<(String, Argument)>()
+    val seen = HashSet<String>()
+    val opt = names.core("Option")
+    val container = body.save(decoder + (if (keyed) ".keyed()" else ".unkeyed()"))
+    for (slot in slots) {
+        val config = settings(slot)
+        val nullable = slot.mapped && slot.declared.isDeclaration(option)
+        val key = config.wire(slot.name)
+        if (config.ignore || !slot.mapped) {
+            if (slot.hasDefault)
+                args.add((slot.name, Argument.Omitted))
+            else if (nullable)
+                args.add((slot.name, Argument.Supplied(opt + ".None")))
+            else
+                throw GenerationError(
+                    f"automatic decode requires a declared default for omitted constructor parameter `${
+                        slot.name
+                    }`",
+                    Some(slot.origin)
+                )
+            continue
+        }
+        if (keyed && !seen.add(key))
+            throw GenerationError(
+                f"automatic decode has duplicate field name `${key}`",
+                Some(slot.origin)
+            )
+        val(local, binding) = receiver(body, slot.applied, Some(slot.origin))
+        val argument = if (keyed && !config.required && (slot.hasDefault || nullable)) {
+            val lookup = f"${container}.optional(${literal(key)})"
+            val child = body.name()
+            val ty = names.spelling(slot.applied)
+            body
+                .optionalArgument(
+                    ctx,
+                    slot,
+                    ty,
+                    opt,
+                    lookup,
+                    body.name(),
+                    child,
+                    binding,
+                    f"${local}.decode(${child})"
+                )
+        } else {
+            val child = body
+                .save(
+                    if (keyed)
+                        f"${container}.required(${literal(key)})"
+                    else
+                        container + ".element()"
+                )
+            body.line(binding)
+            Argument.Supplied(body.save(f"${local}.decode(${child})"))
+        }
+        args.add((slot.name, argument))
+    }
+    body.line(container + ".end()")
+    return args
+}

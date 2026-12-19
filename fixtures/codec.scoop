@@ -1,0 +1,6 @@
+struct Duplicate(val count: Int, @Serialize(rename = "count") val other: Int) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Duplicate>"])
+    companion object : ValueEncoder<Duplicate>
+}
+
+fun main() {}

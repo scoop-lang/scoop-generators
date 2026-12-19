@@ -1,0 +1,25 @@
+package scoop.generator.integration
+
+import scoop.cli.*
+import scoop.db.row.*
+
+/** Three generators implement separate interfaces on the same companion. */
+public struct Options(
+    @CliArgument(position = 0L, valueName = "FILE")
+    @Serialize(rename = "file") @DbColumn(name = "path") val input: String,
+    @CliOption(names = ["-I", "--include"]) val include: Array<String> = [],
+    @CliFlag(names = ["-v", "--verbose"], negativeNames = ["--quiet"]) val verbose: Boolean = false,
+    @DbColumn(emitNull = true) val output: String? = None,
+    @CliIgnore @Serialize(ignore = true) @DbColumn(ignore = true) val derived: String = input +
+        ".out"
+) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Options>", "ValueDecoder<Options>"])
+    @GenerateWith("scoop.cli", ["CliArguments<Options>"])
+    @GenerateWith("scoop.db", ["RowWriter<Options>", "RowReader<Options>"])
+    public companion object :
+        ValueEncoder<Options>,
+        ValueDecoder<Options>,
+        CliArguments<Options>,
+        RowWriter<Options>,
+        RowReader<Options>
+}

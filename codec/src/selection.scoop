@@ -1,0 +1,103 @@
+package scoop.generator.codec
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.orElse
+
+private fun Codec.strategy(ty: TypeExpr): String {
+    val need = id.apply([ty])
+    val matches = dependencies
+        .filter { dep -> ctx.typeRelation(TypeRelation.Subtype, dep.applied, need) }
+    if (matches.size == 1L) return "this." + ident(matches[0L].name)
+    val info = ctx.describe(ty)
+    val label = info.text("name")
+    if (matches.size > 1L) {
+        val list = matches.joinToString(", ") { dep -> dep.name }
+        throw GenerationError(f"ambiguous ${method} dependency for ${label}: ${list}")
+    }
+    if (ty.kind == target.kind && ctx.typeRelation(TypeRelation.Equal, ty, target)) return "this"
+    val kind = info.field("shape").text("kind")
+    if (kind == "unit") return names.core(if (encoding) "UnitEncoder" else "UnitDecoder")
+    if (kind == "tuple") {
+        val body = Body()
+        if (encoding)
+            writeTuple(body, ty, "tupleValue", "tupleEncoder")
+        else
+            body.line(readTuple(body, ty, "tupleDecoder"))
+        val adapter = names.core(protocol + "Function")
+        val params = if (encoding) "tupleValue, tupleEncoder" else "tupleDecoder"
+        return f"${adapter}<${names.spelling(ty)}> { ${params} ->\n${body.text()}\n}"
+    }
+    val args = ty.arguments
+    if (args.size == 1L) {
+        for (container in ["Option", "Array", "MutableArray", "ArrayList"]) {
+            if (ty.isDeclaration(ctx.coreId(container))) {
+                val child = strategy(args[0L])
+                val factory = if (encoding) "encoder" else "decoder"
+                return f"${names.spelling(ty)}.Companion.${factory}(${child})"
+            }
+        }
+    }
+    val companionType = info.field("visibleCompanion")
+    if (companionType.kind !=
+        JsonValueKind.Null &&
+        ctx.typeRelation(TypeRelation.Subtype, TypeExpr(companionType), need)
+    )
+        return names.spelling(ty) + ".Companion"
+    throw GenerationError(
+        f"no field ${protocol} for ${
+            label
+        }: provide a primary val dependency, a conforming companion, or an explicit ${
+            method
+        } implementation"
+    )
+}
+
+/** Bind at the use site so omitted fields and unselected variants do not evaluate codecs. */
+internal fun Codec.receiver(body: Body, ty: TypeExpr, location: JsonValue? = None): (
+    String,
+    String
+) {
+    val local = body.name()
+    val fieldType = names.spelling(ty)
+    val expression = try {
+        strategy(ty)
+    } catch (error: GenerationError) {
+        throw GenerationError(
+            error.detail,
+            error.location.orElse { location },
+            error.notes,
+            error.code
+        )
+    }
+    val iface = names.core(protocol)
+    return (local, f"val ${local}: ${iface}<${fieldType}> = ${expression}")
+}
+
+internal fun Codec.writeTuple(body: Body, ty: TypeExpr, value: String, encoder: String) {
+    val container = body.save(encoder + ".unkeyed()")
+    val elements = ty.elements
+    for (i in 0L..<elements.size) {
+        val field = body.save(value + "._" + (i + 1L).toString())
+        val child = body.save(container + ".element()")
+        val(local, binding) = receiver(body, elements[i])
+        body.line(binding)
+        body.line(f"${local}.encode(${field}, ${child})")
+    }
+    body.line(container + ".end()")
+}
+
+internal fun Codec.readTuple(body: Body, ty: TypeExpr, decoder: String): String {
+    val container = body.save(decoder + ".unkeyed()")
+    val values = ArrayList<String>()
+    for (element in ty.elements) {
+        val child = body.save(container + ".element()")
+        val(local, binding) = receiver(body, element)
+        body.line(binding)
+        values.add(body.save(f"${local}.decode(${child})"))
+    }
+    body.line(container + ".end()")
+    return tuple(values)
+}

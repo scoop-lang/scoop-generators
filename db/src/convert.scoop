@@ -1,0 +1,112 @@
+package scoop.generator.db
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+internal fun Mapping.convert(body: Body, ty: TypeExpr, input: String, origin: JsonValue): String {
+    val expected = codec.apply([ty])
+    var injected: String? = None
+    for ((name, dep) in dependencies) {
+        if (ctx.typeRelation(TypeRelation.Subtype, dep, expected)) {
+            if (injected != None)
+                throw GenerationError(
+                    "multiple matching ColumnCodec constructor dependencies",
+                    Some(origin)
+                )
+            injected = Some("this." + ident(name))
+        }
+    }
+    if (injected != None) return custom(injected!!, input)
+
+    val info = ctx.describe(ty)
+    val shape = info.field("shape")
+    if (shape.text("kind") ==
+        "nominal" &&
+        shape.field("origin").field("source").text("cone") ==
+        ctx.core.value
+    ) {
+        val path = shape.items("sourcePath")
+        if (path.size == 1L) {
+            val name = path[0L].asString()
+            if (ty.isDeclaration(ctx.coreId(name))) {
+                val expression = builtin(body, name, ty, input, origin)
+                if (expression != None) return expression!!
+            }
+        }
+    }
+    when (info.optional("visibleCompanion")) {
+        case Some(val companion) -> {
+            val host = TypeExpr(companion)
+            if (ctx.typeRelation(TypeRelation.Subtype, host, expected))
+                return custom(names.spelling(ty) + ".Companion", input)
+            if (ctx.typeRelation(TypeRelation.Subtype, host, req.declaration.apply([ty]))) {
+                val target = names.spelling(ty)
+                if (reading) return f"${input}.readRecord(${target}.Companion)"
+                val value = rowType("RowValue")
+                val rows = rowType("Rows")
+                return f"${value}.Record(${rows}.encodeToRow(${input}, ${target}.Companion))"
+            }
+        }
+
+        case None -> Unit
+    }
+    val label = info.text("name")
+    throw GenerationError(
+        f"no database column mapping for `${label}`; provide a ColumnCodec or ${
+            protocol
+        } companion",
+        Some(origin)
+    )
+}
+
+private fun Mapping.custom(receiver: String, input: String): String {
+    val method = if (reading) "fromValue" else "toValue"
+    return f"${receiver}.${method}(${input})"
+}
+
+private fun Mapping.builtin(
+    body: Body,
+    name: String,
+    ty: TypeExpr,
+    input: String,
+    origin: JsonValue
+): String? {
+    if (name == "Array" || name == "Option") {
+        val child = ty.arguments[0L]
+        val array = name == "Array"
+        if (array && child.isDeclaration(ctx.coreId("Int8")))
+            return Some(
+                if (reading) input + ".readBytes()" else rowType("RowValue") + f".Bytes(${input})"
+            )
+        val item = body.name()
+        val expression = convert(body, child, item, origin)
+        val element = names.spelling(child)
+        val call = if (reading) {
+            val method = if (array) "readArray" else "readOptional"
+            f"${input}.${method}<${element}>"
+        } else {
+            val factory = if (array) "sequence" else "nullable"
+            rowType("Rows") + f".${factory}<${element}>(${input})"
+        }
+        return Some(f"${call} { ${item} -> ${expression} }")
+    }
+    val(variant, suffix) = when (name) {
+        case "Int8" -> ("Signed", ".toLong()")
+        case "Int16" -> ("Signed", ".toLong()")
+        case "Int" -> ("Signed", ".toLong()")
+        case "Long" -> ("Signed", "")
+        case "UInt8" -> ("Unsigned", ".toULong()")
+        case "UInt16" -> ("Unsigned", ".toULong()")
+        case "UInt" -> ("Unsigned", ".toULong()")
+        case "ULong" -> ("Unsigned", "")
+        case "Boolean" -> ("Boolean", "")
+        case "Float" -> ("Float32", "")
+        case "Double" -> ("Float64", "")
+        case "String" -> ("Text", "")
+        case "Char" -> ("Text", ".toString()")
+        else -> return None
+    }
+    if (reading) return Some(f"${input}.read${name}()")
+    return Some(rowType("RowValue") + f".${variant}(${input}${suffix})")
+}

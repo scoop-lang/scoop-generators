@@ -1,0 +1,21 @@
+schema = 1
+
+[cone]
+group = "scoop"
+name = "scoop-db-generator"
+version = "0.1.0"
+kind = "executable"
+description = "从 Scoop 记录和 DbColumn 注解生成数据库行读取与写入方法体"
+categories = ["tools", "database"]
+keywords = ["Scoop", "生成器", "数据库", "RowReader", "RowWriter"]
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+documentation = { workspace = true }
+
+[dependencies]
+"scoop:scoop.core" = "0.1.0"
+"scoop:scoop.std" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.json" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.generator" = { path = "../generator", version = "0.1.0" }

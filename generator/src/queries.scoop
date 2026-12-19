@@ -1,0 +1,201 @@
+package scoop.generator
+
+import scoop.collections.*
+import scoop.json.*
+
+public enum TypeRelation {
+    Equal, Subtype
+}
+
+public enum Namespace {
+    Type, Value
+}
+
+/** All queries use the pending method's actual visibility, binders and conditions. */
+public class GeneratorContext internal constructor(
+    private val session: Session,
+    public val task: GeneratorTask,
+    public val method: PendingMethod
+) {
+    public val core: ConeId get() = session.core
+    public val current: ConeId get() = session.current
+    private val types: HashMap<String, JsonValue> = HashMap<String, JsonValue>()
+    private val members: HashMap<String, JsonValue> = HashMap<String, JsonValue>()
+
+    public fun report(
+        severity: Severity,
+        detail: String,
+        location: JsonValue? = None,
+        notes: Array<DiagnosticNote> = [],
+        code: String? = None
+    ) {
+        val tag = if (severity == Severity.Error) "error" else "warning"
+        val id = method.id.wire
+        val origin = location ?: method.origin
+        session
+            .diagnostics
+            .add(
+                jsonObject {
+                    add("method", id)
+                    add("severity", JsonValue.fromString(tag))
+                    if (code != None) add("code", JsonValue.fromString(code!!))
+                    add("message", JsonValue.fromString(detail))
+                    add("location", origin)
+                    add("notes", noteArray(notes))
+                }
+            )
+    }
+
+    public fun query(request: JsonValue): JsonValue = session.query(method.id, request)
+
+    public fun describeTypes(values: List<TypeExpr>): Array<JsonValue> = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("describeTypes"))
+            add("types", typeArray(values))
+        }
+    )
+        .items("types")
+
+    public fun describeMembers(values: List<TypeExpr>): Array<JsonValue> = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("describeMembers"))
+            add("types", typeArray(values))
+        }
+    )
+        .items("members")
+
+    public fun describeAnnotations(
+        targets: List<JsonValue>,
+        declarations: List<AnnotationId>
+    ): JsonValue = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("describeAnnotations"))
+            add("targets", JsonValue.fromArray(targets))
+            add(
+                "declarations",
+                jsonArray {
+                    for (decl in declarations)
+                        add(JsonValue.fromString(decl.value))
+                }
+            )
+        }
+    )
+
+    public fun describeDefaults(defaults: List<JsonValue>): Array<JsonValue> = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("describeDefaults"))
+            add("defaults", JsonValue.fromArray(defaults))
+        }
+    )
+        .items("defaults")
+
+    public fun describeBodies(callables: List<JsonValue>): Array<JsonValue> = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("describeBodies"))
+            add("callables", JsonValue.fromArray(callables))
+        }
+    )
+        .items("bodies")
+
+    public fun typeRelation(relation: TypeRelation, left: TypeExpr, right: TypeExpr): Boolean =
+        query(
+            jsonObject {
+                add("kind", JsonValue.fromString("typeRelation"))
+                add(
+                    "relation",
+                    JsonValue.fromString(if (relation == TypeRelation.Equal) "equal" else "subtype")
+                )
+                add("left", left.wire)
+                add("right", right.wire)
+            }
+        )
+            .field("holds")
+            .asBoolean()
+
+    public fun lookupExport(
+        provider: ConeId,
+        path: List<String>,
+        namespace: Namespace = Namespace.Type
+    ): Array<JsonValue> {
+        val request = jsonObject {
+            add("kind", JsonValue.fromString("lookupExport"))
+            add("provider", JsonValue.fromString(provider.value))
+            add(
+                "path",
+                jsonArray {
+                    for (part in path)
+                        add(JsonValue.fromString(part))
+                }
+            )
+            add(
+                "namespace",
+                JsonValue.fromString(if (namespace == Namespace.Type) "type" else "value")
+            )
+        }
+        return session.exports.getOrPut(Json.stringify(request)) { query(request) }.items("exports")
+    }
+
+    public fun sourceLocation(targets: List<JsonValue>): Array<JsonValue> = query(
+        jsonObject {
+            add("kind", JsonValue.fromString("sourceLocation"))
+            add("targets", JsonValue.fromArray(targets))
+        }
+    )
+        .items("locations")
+
+    public fun describe(ty: TypeExpr): JsonValue = types
+        .getOrPut(Json.stringify(ty.wire)) { describeTypes([ty])[0L] }
+
+    public fun membersOf(ty: TypeExpr): JsonValue = members
+        .getOrPut(Json.stringify(ty.wire)) { describeMembers([ty])[0L] }
+
+    private fun singleExport(provider: ConeId, path: List<String>): JsonValue {
+        val found = lookupExport(provider, path)
+        if (found.size != 1L)
+            throw GenerationError("expected one type export for " + path.joinToString("."))
+        return found[0L]
+    }
+
+    public fun nominalId(provider: ConeId, path: List<String>): NominalId {
+        val result = singleExport(provider, path)
+        val kind = result.text("kind")
+        if (kind != "type" && kind != "genericType")
+            throw GenerationError("expected nominal type " + path.joinToString("."))
+        return NominalId(result.text("id"), kind == "genericType")
+    }
+
+    public fun annotationId(provider: ConeId, path: List<String>): AnnotationId {
+        val result = singleExport(provider, path)
+        if (result.text("kind") != "annotation")
+            throw GenerationError("expected annotation " + path.joinToString("."))
+        return AnnotationId(result.text("id"))
+    }
+
+    public fun coreId(name: String): NominalId = nominalId(core, [name])
+}
+
+/** Resolve a library interface from its declaring Cone before accepting a requirement. */
+public struct Requirement(val provider: ConeId, val declaration: NominalId, val target: TypeExpr)
+
+public fun GeneratorContext.unaryRequirement(path: List<String>): Requirement? {
+    for (ty in method.interfaces) {
+        val args = ty.arguments
+        if (args.size != 1L) continue
+        val shape = describe(ty).field("shape")
+        if (shape.text("kind") != "nominal") continue
+        val parts = shape.items("sourcePath")
+        if (parts.size != path.size) continue
+        var matches = true
+        for (i in 0L..<parts.size) {
+            if (parts[i].asString() != path[i]) {
+                matches = false
+                break
+            }
+        }
+        if (!matches) continue
+        val provider = ConeId(shape.field("origin").field("source").text("cone"))
+        val id = nominalId(provider, path)
+        if (ty.isDeclaration(id)) return Some(Requirement(provider, id, args[0L]))
+    }
+    return None
+}

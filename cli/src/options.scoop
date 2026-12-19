@@ -1,0 +1,161 @@
+package scoop.generator.cli
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+internal enum Role {
+    Flag, Option, Argument(Long)
+}
+
+internal struct Options(
+    val role: Role,
+    val names: List<String>,
+    val negative: List<String> = [],
+    val help: String = "",
+    val label: String = "",
+    val defaultText: String = "",
+    val required: Boolean = false,
+    val ignore: Boolean = false
+)
+
+private fun aliases(arg: JsonValue, origin: JsonValue): List<String> {
+    val elements = arg.optional("elements") ?:
+        throw GenerationError("expected an array of CLI names", Some(origin))
+    return elements
+        .elements()
+        .map { element -> element.field("value").field("value").text("value") }
+}
+
+internal fun Cli.options(slot: Slot): Options {
+    val boolean = slot.applied.isDeclaration(ctx.coreId("Boolean"))
+    val fallback = ["--" + slot.name]
+    var result: Options? = None
+    for (name in ["CliIgnore", "CliOption", "CliFlag", "CliArgument"]) {
+        val id = ctx.annotationId(library, ["scoop", "cli", name])
+        val a = slot.annotation(id) ?: continue
+        val origin = a.field("origin")
+        when (result) {
+            case Some(_) ->
+                throw GenerationError(
+                    f"conflicting CLI annotations on `${slot.name}`",
+                    Some(origin)
+                )
+            case None -> Unit
+        }
+        if (name == "CliIgnore") {
+            result = Some(Options(Role.Option, [], ignore = true))
+            continue
+        }
+        val args = a.items("arguments")
+        val flag = name == "CliFlag"
+        val positional = name == "CliArgument"
+        if (flag && !boolean) throw GenerationError("CliFlag requires exact Boolean", Some(origin))
+        val role = if (positional) {
+            val index = args[0L].field("value").text("value").toLongOrNone() ?:
+                throw GenerationError("CliArgument requires a Long position", Some(origin))
+            Role.Argument(index)
+        } else if (flag) Role.Flag else Role.Option
+        val names: List<String> = if (positional) [] else aliases(args[0L], origin)
+        result = Some(
+            Options(
+                role,
+                if (!positional && names.size == 0L) fallback else names,
+                if (flag) aliases(args[1L], origin) else [],
+                args[if (flag) 2L else 1L].field("value").text("value"),
+                if (flag) "" else args[2L].field("value").text("value"),
+                args[3L].field("value").text("value"),
+                args[4L].field("value").field("value").asBoolean()
+            )
+        )
+    }
+    return result ?: Options(if (boolean) Role.Flag else Role.Option, fallback)
+}
+
+private fun validName(name: String): Boolean {
+    if (name.charLength < 2L || name.getCharAt(0L) != '-') return false
+    val second = name.getCharAt(1L)
+    if (name.charLength == 2L)
+        return (second >= 'a' && second <= 'z') || (second >= 'A' && second <= 'Z')
+    if (second != '-') return false
+    for (c in name) {
+        val code = c.code
+        if (c ==
+            '=' ||
+            code <=
+            32 ||
+            (code >= 127 && code <= 160) ||
+            code ==
+            5760 ||
+            (code >= 8192 && code <= 8202) ||
+            code ==
+            8232 ||
+            code ==
+            8233 ||
+            code ==
+            8239 ||
+            code ==
+            8287 ||
+            code ==
+            12288
+        )
+            return false
+    }
+    return true
+}
+
+internal struct Position(
+    val index: Long,
+    val required: Boolean,
+    val repeated: Boolean?,
+    val origin: JsonValue
+)
+
+internal class Layout {
+    private val positions: ArrayList<Position> = ArrayList<Position>()
+    private val used: HashSet<String> = HashSet<String>()
+    init {
+        used.add("-h")
+        used.add("--help")
+    }
+
+    fun add(options: Options, required: Boolean, repeated: Boolean?, origin: JsonValue) {
+        when (options.role) {
+            case Role.Argument(val index) ->
+                positions.add(Position(index, required, repeated, origin))
+            else -> Unit
+        }
+        for (aliases in [options.names, options.negative]) {
+            for (alias in aliases) {
+                if (!validName(alias) || !used.add(alias))
+                    throw GenerationError(
+                        f"invalid or duplicate CLI option name `${alias}`",
+                        Some(origin)
+                    )
+            }
+        }
+    }
+
+    fun validatePositions() {
+        val ordered = positions.sortedBy { item -> item.index }
+        var optional = false
+        for (i in 0L..<ordered.size) {
+            val p = ordered[i]
+            if (p.index != i)
+                throw GenerationError(
+                    "positional indices must start at zero and be contiguous",
+                    Some(p.origin)
+                )
+            if (p.repeated == Some(true) && i + 1L != ordered.size)
+                throw GenerationError("variadic positional must be last", Some(p.origin))
+            if (optional && p.required && p.repeated == Some(false))
+                throw GenerationError(
+                    "required positional follows an optional argument",
+                    Some(p.origin)
+                )
+            if (!p.required) optional = true
+        }
+    }
+}

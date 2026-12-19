@@ -1,0 +1,41 @@
+package scoop.generator
+
+import scoop.generator.source.*
+import scoop.test.*
+import scoop.text.*
+
+@Test
+private class SourceTests {
+    @Test
+    fun namesAndLiterals() {
+        assertEquals("`when`", ident("when"))
+        assertEquals("\"a\\\"b\\\\c\\n\\t\\u{0}雪\"", literal("a\"b\\c\n\t\u{0}雪"))
+        assertEquals("(String,)", tuple(["String"]))
+    }
+
+    @Test
+    fun preserveOmissions() {
+        val body = Body()
+        body
+            .construct(
+                "Example",
+                true,
+                [
+                    ("first", Argument.Supplied("a")),
+                    ("second", Argument.Defaulted("b", "Boolean", "false")),
+                    ("third", Argument.Omitted),
+                    ("fourth", Argument.Optional("d"))
+                ],
+                "Option"
+            )
+        val source = body.text()
+        assertTrue(source.contains("case Option.None -> false"))
+        assertTrue(
+            source
+                .contains(
+                    "return Example(`first` = a, `second` = generated0, `fourth` = generated2)"
+                )
+        )
+        assertTrue(source.contains("return Example(`first` = a, `second` = generated0)"))
+    }
+}

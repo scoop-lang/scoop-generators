@@ -1,0 +1,91 @@
+package scoop.generator.db
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.collections.*
+import scoop.json.*
+
+fun main() {
+    runGenerator("scoop.db") { ctx -> Some(generate(ctx)) }
+}
+
+private fun generate(ctx: GeneratorContext): String {
+    val params = ctx.method.parameters
+    val reading = ctx.method.name == "readRow" && params.size == 1L
+    if (!reading && (ctx.method.name != "writeRow" || params.size != 2L))
+        throw GenerationError("scoop.db generates RowWriter.writeRow and RowReader.readRow")
+    val protocol = if (reading) "RowReader" else "RowWriter"
+    val req = ctx.unaryRequirement(["scoop", "db", "row", protocol]) ?:
+        throw GenerationError("expected a scoop.db.row." + protocol + " requirement")
+    val shape = ctx.describe(req.target).field("shape")
+    if (shape.text("kind") != "nominal" || !isRecord(shape.field("nominalKind")))
+        throw GenerationError(
+            "row generation requires a struct or a final class without a class base"
+        )
+    val mapping = Mapping(ctx, req, reading, protocol)
+    val row = ident(params[if (reading) 0L else 1L].text("name"))
+    val record = if (reading) "" else ident(params[0L].text("name"))
+    val body = Body()
+    val args = ArrayList<(String, Argument)>()
+    for (column in mapping.columns()) {
+        val key = literal(column.key)
+        if (reading)
+            args.add((column.name, mapping.read(body, column, row, key)))
+        else if (!column.config.ignore) mapping.write(body, column, record, row, key)
+    }
+    if (reading) {
+        body.line(row + ".finish()")
+        body.construct(mapping.names.spelling(req.target), true, args, mapping.opt)
+    }
+    return mapping.names.finish(body)
+}
+
+internal class Mapping(
+    val ctx: GeneratorContext,
+    val req: Requirement,
+    val reading: Boolean,
+    val protocol: String
+) {
+    val names: Names = Names(ctx)
+    val opt: String = names.core("Option")
+    val option: NominalId = ctx.coreId("Option")
+    val annotation: AnnotationId = ctx
+        .annotationId(req.provider, ["scoop", "db", "row", "DbColumn"])
+    val codec: NominalId = ctx.nominalId(req.provider, ["scoop", "db", "row", "ColumnCodec"])
+    val dependencies: List<(String, TypeExpr)> = Members(ctx.membersOf(ctx.task.owner))
+        .rowDependencies()
+
+    fun rowType(name: String): String = names.useType(["scoop", "db", "row", name])
+}
+
+private fun Mapping.write(body: Body, column: Column, record: String, row: String, key: String) {
+    val value = body.save(record + "." + ident(column.name))
+    val omit = column.optional && !column.config.required && !column.config.emitNull
+    if (omit) body.line(f"when (${value}) {\ncase ${opt}.None -> {}\ncase ${opt}.Some(_) -> {")
+    val converted = convert(body, column.ty, value, column.origin)
+    body.line(f"${row}.put(${key}, ${converted})")
+    if (omit) body.line("}\n}")
+}
+
+private fun Mapping.read(body: Body, column: Column, row: String, key: String): Argument {
+    if (column.config.ignore)
+        return if (column.hasDefault) Argument.Omitted else Argument.Supplied(opt + ".None")
+    if (column.config.required || !(column.optional || column.hasDefault)) {
+        val cell = body.save(f"${row}.required(${key})")
+        val value = convert(body, column.ty, cell, column.origin)
+        return Argument.Supplied(body.save(value))
+    }
+    val cell = body.name()
+    val value = convert(body, column.ty, cell, column.origin)
+    val fieldType = names.spelling(column.ty)
+    val ty = if (column.hasDefault) f"${opt}<${fieldType}>" else fieldType
+    val supplied = if (column.hasDefault) f"${opt}.Some(${value})" else value
+    val local = body.name()
+    body
+        .line(
+            f"val ${local}: ${ty} = when (${row}.optional(${key})) {\ncase ${opt}.Some(val ${
+                cell
+            }) -> ${supplied}\ncase ${opt}.None -> ${opt}.None\n}"
+        )
+    return if (column.hasDefault) Argument.Optional(local) else Argument.Supplied(local)
+}

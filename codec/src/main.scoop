@@ -1,0 +1,85 @@
+package scoop.generator.codec
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+fun main() {
+    runGenerator("scoop.codec") { ctx -> generate(ctx) }
+}
+
+private fun generate(ctx: GeneratorContext): String? {
+    val method = ctx.method
+    if (method.name != "encode" && method.name != "decode") return None
+    val encoding = method.name == "encode"
+    val protocol = if (encoding) "ValueEncoder" else "ValueDecoder"
+    val id = ctx.coreId(protocol)
+    val selected = method.interfaces.find { ty -> ty.isDeclaration(id) } ?: return None
+    val args = selected.arguments
+    if (args.size != 1L) throw GenerationError("expected one codec target")
+    val codec = Codec(ctx, encoding, protocol, id, args[0L])
+    val params = method.parameters
+    val body = Body()
+    if (encoding && params.size == 2L) {
+        codec.encode(body, ident(params[0L].text("name")), ident(params[1L].text("name")))
+    } else if (!encoding && params.size == 1L) {
+        codec.decode(body, ident(params[0L].text("name")))
+    } else {
+        throw GenerationError("invalid codec method signature")
+    }
+    return Some(codec.names.finish(body))
+}
+
+internal class Codec(
+    val ctx: GeneratorContext,
+    val encoding: Boolean,
+    val protocol: String,
+    val id: NominalId,
+    val target: TypeExpr
+) {
+    val names: Names = Names(ctx)
+    val option: NominalId = ctx.coreId("Option")
+    val serialize: AnnotationId = ctx.annotationId(ctx.core, ["Serialize"])
+    val dependencies: List<Slot> = Members(ctx.membersOf(ctx.task.owner)).dependencies()
+    val method: String get() = ctx.method.name
+
+    fun targetKind(): String {
+        val info = ctx.describe(target)
+        val shape = info.field("shape")
+        if (shape.text("kind") == "tuple") return "tuple"
+        if (shape.text("kind") == "nominal") {
+            val kind = shape.field("nominalKind")
+            if (kind.text("kind") == "enum") return "enum"
+            if (isRecord(kind)) return "record"
+        }
+        throw GenerationError(
+            "automatic " +
+                method +
+                " requires a struct, enum, tuple, or final class without a class base; target " +
+                info.text("name") +
+                " requires an explicit implementation"
+        )
+    }
+
+    fun targetMembers(): Members {
+        val members = Members(ctx.membersOf(target))
+        for (prop in members.properties) {
+            val annotation = prop
+                .items("annotations")
+                .find { a -> a.text("annotation") == serialize.value } ?:
+                continue
+            if (!members
+                .fields
+                .any { f ->
+                    f.field("storage")["property"]?.asString() == Some(prop.text("declaration"))
+                }
+            )
+                throw GenerationError(
+                    "Serialize requires a stored property",
+                    Some(annotation.field("origin"))
+                )
+        }
+        return members
+    }
+}

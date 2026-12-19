@@ -1,0 +1,9 @@
+//! dep: scoop:scoop.db:0.1.1
+import scoop.db.row.*
+
+struct Record(@DbColumn(ignore = true) val value: Long) {
+    @GenerateWith("scoop.db", ["RowReader<Record>"])
+    companion object : RowReader<Record>
+}
+
+fun main() {}

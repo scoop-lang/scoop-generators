@@ -1,0 +1,134 @@
+package scoop.generator.db
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.collections.*
+import scoop.json.*
+
+internal struct Column(
+    val name: String,
+    val ty: TypeExpr,
+    val origin: JsonValue,
+    val optional: Boolean,
+    val hasDefault: Boolean,
+    val config: Settings
+) {
+    val key: String get() = if (config.name == "") name else config.name
+}
+
+internal struct Settings(
+    val name: String = "",
+    val required: Boolean = false,
+    val emitNull: Boolean = false,
+    val ignore: Boolean = false
+)
+
+private fun settingsFor(slot: Slot, id: AnnotationId, optional: Boolean): Settings {
+    val a = slot.annotation(id) ?: return Settings()
+    val args = a.items("arguments")
+    val origin = Some(a.field("origin"))
+    if (args.size != 4L) throw GenerationError("invalid DbColumn arguments", origin)
+    val config = Settings(
+        args[0L].field("value").text("value"),
+        args[1L].field("value").field("value").asBoolean(),
+        args[2L].field("value").field("value").asBoolean(),
+        args[3L].field("value").field("value").asBoolean()
+    )
+    if (config.ignore && (config.name != "" || config.emitNull || config.required))
+        throw GenerationError("DbColumn ignore cannot be combined with other settings", origin)
+    if (config.emitNull && !optional)
+        throw GenerationError("DbColumn emitNull requires an Option field", origin)
+    return config
+}
+
+internal fun Members.rowDependencies(): List<(String, TypeExpr)> {
+    val primary = primaryCtor ?: return []
+    val deps = ArrayList<(String, TypeExpr)>()
+    for (p in primary.items("parameters")) {
+        if (storageIndex(p) == None) continue
+        val slot = parameterSlot(p)
+        if (slot.readable && !slot.mutable)
+            deps.add((p.text("name"), TypeExpr(p.field("valueType").field("appliedType"))))
+    }
+    return deps
+}
+
+private fun Members.rowConstructor(reading: Boolean): JsonValue {
+    val primary = primaryCtor ?:
+        throw GenerationError("row generation requires a primary constructor")
+    if (!reading) return primary
+    if (!primary.field("access").field("accessible").asBoolean())
+        throw GenerationError(
+            "primary constructor is inaccessible to the row reader",
+            Some(primary.field("origin"))
+        )
+    for (ctor in constructors) {
+        if (ctor.field("constructorKind").text("kind") ==
+            "secondary" &&
+            ctor.field("access").field("accessible").asBoolean()
+        )
+            throw GenerationError(
+                "row generation requires the primary constructor to be the only visible constructor",
+                Some(ctor.field("origin"))
+            )
+    }
+    return primary
+}
+
+internal fun Mapping.columns(): List<Column> {
+    val members = Members(ctx.membersOf(req.target))
+    val primary = members.rowConstructor(reading)
+    val mapped = HashSet<Long>()
+    val keys = HashSet<String>()
+    val result = ArrayList<Column>()
+    for (param in primary.items("parameters")) {
+        val name = param.text("name")
+        val origin = param.field("origin")
+        val valueType = param.field("valueType")
+        val optional = TypeExpr(valueType.field("declarationType")).isDeclaration(option)
+        val slot = members.parameterSlot(param)
+        val config = when (members.storageIndex(param)) {
+            case None -> Settings(ignore = true)
+
+            case Some(val index) -> {
+                mapped.add(index)
+                val settings = settingsFor(slot, annotation, optional)
+                if (!settings.ignore && (!slot.plainStorage || (!reading && !slot.readable)))
+                    throw GenerationError(
+                        f"column `${name}` requires ordinary accessible storage",
+                        Some(origin)
+                    )
+                settings
+            }
+        }
+        if (config.ignore && reading && !optional && !slot.hasDefault)
+            throw GenerationError(
+                f"omitted parameter `${name}` requires a default or Option",
+                Some(origin)
+            )
+        val column = Column(
+            name,
+            TypeExpr(valueType.field("appliedType")),
+            origin,
+            optional,
+            slot.hasDefault,
+            config
+        )
+        if (!config.ignore && !keys.add(column.key))
+            throw GenerationError(f"duplicate database column `${column.key}`", Some(origin))
+        result.add(column)
+    }
+    for (i in 0L..<members.fields.size) {
+        if (!mapped.contains(i)) {
+            val field = members.fields[i]
+            val name = field.text("name")
+            throw GenerationError(
+                f"stored member `${
+                    name
+                }` is outside the primary constructor; provide a row mapping",
+                Some(field.field("origin"))
+            )
+        }
+    }
+    return result
+}

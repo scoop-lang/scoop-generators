@@ -1,0 +1,223 @@
+package scoop.generator.source
+
+import scoop.generator.*
+import scoop.collections.*
+import scoop.json.*
+import scoop.flatMap
+
+internal fun <T> present(value: T?): Boolean = when (value) {
+    case Some(_) -> true
+    case None -> false
+}
+
+/** Storage and constructor metadata for a single field or logical property. */
+public class Slot internal constructor(
+    member: JsonValue,
+    parameter: JsonValue?,
+    public val mapped: Boolean = true,
+    public val readable: Boolean = true,
+    public val plainStorage: Boolean = true,
+    public val mutable: Boolean = false
+) {
+    public val name: String = member.text("name")
+    public val origin: JsonValue = member.field("origin")
+    public val annotations: Array<JsonValue> = if (mapped) member.items("annotations") else []
+    public val declared: TypeExpr = TypeExpr(member.field("valueType").field("declarationType"))
+    public val applied: TypeExpr = TypeExpr(member.field("valueType").field("appliedType"))
+    public val defaultRef: JsonValue? = parameter
+        .flatMap { p ->
+            val calling = p.field("calling")
+            if (calling.text("kind") == "vararg")
+                calling.field("omission").optional("default")
+            else
+                calling.optional("default")
+        }
+    public val hasDefault: Boolean get() = present(defaultRef)
+
+    public fun annotation(id: AnnotationId): JsonValue? = annotations
+        .find { item -> item.text("annotation") == id.value }
+}
+
+private fun sameField(left: JsonValue, right: JsonValue): Boolean = left.text("kind") ==
+    right.text("kind") &&
+    left.text("id") ==
+    right.text("id")
+
+private fun fieldMatches(field: JsonValue, parameter: JsonValue): Boolean {
+    val target = parameter.field("target")
+    return target.text("kind") ==
+        "field" &&
+        sameField(target.field("field"), field.field("declaration"))
+}
+
+private fun storageAccessor(accessor: JsonValue): Boolean {
+    val implementation = accessor.text("implementation")
+    return implementation == "storage" || implementation == "storageBody"
+}
+
+private fun propertySlot(property: JsonValue, parameter: JsonValue?, delegated: Boolean): Slot {
+    val getter = property.field("getter")
+    val setter = property.optional("setter")
+    val plain = !delegated &&
+        storageAccessor(getter) &&
+        (!present(setter) || storageAccessor(setter!!))
+    return Slot(
+        property,
+        parameter,
+        true,
+        getter.field("access").field("accessible").asBoolean(),
+        plain,
+        present(setter)
+    )
+}
+
+public fun isRecord(kind: JsonValue): Boolean = kind.text("kind") ==
+    "struct" ||
+    (
+        kind.text("kind") ==
+            "class" &&
+            kind.text("modality") ==
+            "final" &&
+            !present(kind.optional("baseClass"))
+    )
+
+public class Members public constructor(description: JsonValue) {
+    public val fields: Array<JsonValue> = description.items("fields")
+    public val properties: Array<JsonValue> = description.items("properties")
+    public val variants: Array<JsonValue> = description.items("variants")
+    public val constructors: Array<JsonValue> = description.items("constructors")
+    public val primaryCtor: JsonValue? = constructors
+        .find { ctor -> ctor.field("constructorKind").text("kind") == "primary" }
+
+    public fun primary(constructing: Boolean): List<Slot> {
+        val ctor = primaryCtor ?:
+            throw GenerationError("automatic construction requires a primary constructor")
+        if (constructing) {
+            if (!ctor.field("access").field("accessible").asBoolean())
+                throw GenerationError(
+                    "the primary constructor is inaccessible from this implementation",
+                    notes = [
+                        DiagnosticNote(
+                            "primary constructor declared here",
+                            Some(ctor.field("origin"))
+                        )
+                    ]
+                )
+            for (other in constructors) {
+                if (other.field("constructorKind").text("kind") ==
+                    "secondary" &&
+                    other.field("access").field("accessible").asBoolean()
+                )
+                    throw GenerationError(
+                        "automatic construction requires the primary constructor to be the only visible constructor",
+                        notes = [
+                            DiagnosticNote(
+                                "move this construction entry to a named companion factory",
+                                Some(other.field("origin"))
+                            )
+                        ]
+                    )
+            }
+        }
+        return ctor.items("parameters").map { param -> parameterSlot(param) }
+    }
+
+    public fun dependencies(): List<Slot> {
+        if (!present(primaryCtor)) return []
+        return primary(false).filter { slot -> slot.mapped && !slot.mutable }
+    }
+
+    /** Match a primary parameter to its physical storage by declaration identity. */
+    public fun storageIndex(p: JsonValue): Long? {
+        val target = p.field("target")
+        val kind = target.text("kind")
+        for (i in 0L..<fields.size) {
+            val f = fields[i]
+            if (kind == "field" && fieldMatches(f, p)) return Some(i)
+            if (kind == "property") {
+                val storage = f.field("storage")
+                val tag = storage.text("kind")
+                if ((tag == "propertyBacking" || tag == "propertyDelegate") &&
+                    storage.text("property") ==
+                    target.text("property")
+                )
+                    return Some(i)
+            }
+        }
+        return None
+    }
+
+    public fun parameterSlot(p: JsonValue): Slot {
+        val target = p.field("target")
+        val missing = "constructor parameter has no corresponding member"
+        return when (target.text("kind")) {
+            case "plain" -> Slot(p, Some(p), mapped = false, readable = false, plainStorage = false)
+
+            case "field" -> {
+                val index = storageIndex(p) ?:
+                    throw GenerationError(missing, Some(p.field("origin")))
+                Slot(fields[index], Some(p))
+            }
+
+            case "property" -> {
+                val id = target.text("property")
+                val item = properties.find { prop -> prop.text("declaration") == id } ?:
+                    throw GenerationError(missing, Some(p.field("origin")))
+                val index = storageIndex(p)
+                val delegated = index !=
+                    None &&
+                    fields[index!!].field("storage").text("kind") ==
+                    "propertyDelegate"
+                propertySlot(item, Some(p), delegated)
+            }
+
+            else -> throw ProtocolException("unknown constructor parameter target")
+        }
+    }
+
+    public fun stored(): List<Slot> {
+        val params = primaryCtor?.items("parameters") ?: []
+        return fields
+            .map { f ->
+                val storage = f.field("storage")
+                val kind = storage.text("kind")
+                if (kind == "declared") {
+                    Slot(f, params.find { p -> fieldMatches(f, p) })
+                } else if (kind == "propertyBacking" || kind == "propertyDelegate") {
+                    val id = storage.text("property")
+                    val item = properties.find { prop -> prop.text("declaration") == id } ?:
+                        throw GenerationError(
+                            "missing property for stored field",
+                            Some(f.field("origin"))
+                        )
+                    val parameter = params
+                        .find { p ->
+                            val target = p.field("target")
+                            target.text("kind") == "property" && target.text("property") == id
+                        }
+                    propertySlot(item, parameter, kind == "propertyDelegate")
+                } else {
+                    throw GenerationError(
+                        "automatic generation requires a record with ordinary declared storage",
+                        Some(f.field("origin"))
+                    )
+                }
+            }
+    }
+
+    public fun variantSlots(variant: JsonValue): List<Slot> {
+        val ctor = constructors
+            .find { item ->
+                val kind = item.field("constructorKind")
+                kind.text("kind") ==
+                    "variant" &&
+                    kind.text("variant") ==
+                    variant.text("declaration")
+            }
+        val params = ctor?.items("parameters") ?: []
+        val payload = variant.items("fields")
+        return Array<Slot>(payload.size) { i ->
+            Slot(payload[i], if (i < params.size) Some(params[i]) else None)
+        }
+    }
+}

@@ -1,0 +1,82 @@
+package scoop.generator.integration
+
+import scoop.cli.*
+import scoop.db.row.*
+import scoop.json.Json
+import scoop.test.*
+import scoop.text.*
+
+private fun <T> parsed(result: CliResult<T>): T = when (result) {
+    case CliResult.Parsed(val value) -> value
+    case CliResult.HelpRequested -> throw IllegalStateException()
+}
+
+private enum Mode {
+    Fast, Safe
+}
+
+private struct Settings(
+    val mode: Mode,
+    @CliOption(required = true) val retries: Int? = None,
+    @CliArgument(position = 0L) val files: Array<String> = []
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Settings>"])
+    companion object : CliArguments<Settings>
+}
+
+private struct Item<T>(val value: T)
+
+@GenerateWith("scoop.cli", ["CliArguments<Item<T>>"])
+private class Custom<T>(private val parser: CliValueParser<T>) : CliArguments<Item<T>>
+
+@Test
+private class OptionsTests {
+    @Test
+    fun cliToJsonToRow() {
+        val parser = CliParser(CliConfig("build"), Options.Companion)
+        val opts = parsed(parser.parse(["a.sc", "-v", "-Ilib", "--include=src"]))
+        val json = Json.encodeToString(opts, Options.Companion)
+        assertEquals("{\"file\":\"a.sc\",\"include\":[\"lib\",\"src\"],\"verbose\":true}", json)
+        val decoded = Json.decodeFromString(json, Options.Companion)
+        assertEquals("a.sc.out", decoded.derived)
+        assertEquals("src", decoded.include[1L])
+        assertTrue(decoded.verbose)
+        assertTrue(decoded.output == None)
+        val row = Rows.encodeToRow(decoded, Options.Companion)
+        assertEquals("path", row.schema.columns[0L].name)
+        assertTrue(RowCell(row.get("output")).isNull())
+        assertTrue(row.schema.indexOf("derived") == None)
+        val restored = Rows.decodeFromRow(row, Options.Companion)
+        assertEquals(json, Json.encodeToString(restored, Options.Companion))
+        assertEquals("a.sc.out", restored.derived)
+        assertEquals("b.out", parsed(parser.parse(["b", "--quiet"])).derived)
+        assertTrue(parser.help().contains("--quiet"))
+        assertTrue(
+            when (parser.parse(["--help"])) {
+                case CliResult.HelpRequested -> true
+                else -> false
+            }
+        )
+    }
+
+    @Test
+    fun choicesAndRequiredFields() {
+        val parser = CliParser(CliConfig("copy"), Settings.Companion)
+        val settings = parsed(parser.parse(["--mode=Safe", "--retries", "2", "a", "b"]))
+        assertTrue(settings.mode == Mode.Safe)
+        assertTrue(settings.retries == Some(2))
+        assertEquals("b", settings.files[1L])
+        val e = assertFailsWith<CliParseException> { val _ = parser.parse(["--mode=Fast"]) }
+        assertEquals("/retries", e.path)
+        assertFailsWith<CliParseException> {
+            val _ = parser.parse(["--mode=Unknown", "--retries=3"])
+        }
+    }
+
+    @Test
+    fun injectedParser() {
+        val field = CliFieldParser<Int>(CliValueShape.Text) { values -> values.readInt() + 10 }
+        val parser = CliParser(CliConfig("add"), Custom<Int>(field))
+        assertEquals(15, parsed(parser.parse(["--value", "5"])).value)
+    }
+}

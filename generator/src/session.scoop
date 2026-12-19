@@ -1,0 +1,165 @@
+package scoop.generator
+
+import scoop.json.*
+import scoop.collections.*
+import scoop.platform.io.*
+
+/** Run one synchronous compiler session. The streams are borrowed. */
+public fun runGenerator(
+    name: String,
+    input: ByteSource = standardInput,
+    output: ByteSink = standardOutput,
+    generate: (GeneratorContext) -> String?
+) {
+    BufferedSource(input)
+        .use { source ->
+            val request = readFrame(source)
+            val response = handleRequest(name, request, source, output, generate)
+            writeFrame(output, response)
+        }
+}
+
+private fun handleRequest(
+    name: String,
+    request: JsonValue,
+    input: ByteSource,
+    output: ByteSink,
+    generate: (GeneratorContext) -> String?
+): JsonValue {
+    val id = request["id"] ?: JsonValue.nullValue()
+    if (id.kind != JsonValueKind.String)
+        return rpcError(JsonValue.nullValue(), -32600L, "expected a string request id")
+    if (request["method"]?.kind !=
+        Some(JsonValueKind.String) ||
+        request.containsKey("result") ||
+        request.containsKey("error")
+    )
+        return rpcError(id, -32600L, "expected a generator request")
+    if (request.text("method") != "generator/generate")
+        return rpcError(id, -32601L, "expected generator/generate")
+    val params = request["params"] ?: JsonValue.nullValue()
+    if (!validBatch(params, name))
+        return rpcError(id, -32602L, f"expected a version ${PROTOCOL_VERSION} request for ${name}")
+    val session = Session(input, output, params)
+    val result = session.generate(params.items("tasks"), generate)
+    return jsonObject {
+        add("jsonrpc", JsonValue.fromString("2.0"))
+        add("id", id)
+        add("result", result)
+    }
+}
+
+private fun validBatch(params: JsonValue, name: String): Boolean {
+    if (params.kind != JsonValueKind.Object) return false
+    val version = params["protocolVersion"] ?: return false
+    return version.kind ==
+        JsonValueKind.Number &&
+        version.asNumberToken() ==
+        PROTOCOL_VERSION.toString() &&
+        params["generator"]?.kind ==
+        Some(JsonValueKind.String) &&
+        params.text("generator") ==
+        name &&
+        params["coreCone"]?.kind ==
+        Some(JsonValueKind.String) &&
+        params["currentCone"]?.kind ==
+        Some(JsonValueKind.String) &&
+        params["tasks"]?.kind ==
+        Some(JsonValueKind.Array)
+}
+
+private fun rpcError(id: JsonValue, code: Long, message: String): JsonValue = jsonObject {
+    add("jsonrpc", JsonValue.fromString("2.0"))
+    add("id", id)
+    add(
+        "error",
+        jsonObject {
+            add("code", JsonValue.fromLong(code))
+            add("message", JsonValue.fromString(message))
+        }
+    )
+}
+
+internal class Session(
+    private val input: ByteSource,
+    private val output: ByteSink,
+    params: JsonValue
+) {
+    val core: ConeId = ConeId(params.text("coreCone"))
+    val current: ConeId = ConeId(params.text("currentCone"))
+    val exports: HashMap<String, JsonValue> = HashMap<String, JsonValue>()
+    val diagnostics: ArrayList<JsonValue> = ArrayList<JsonValue>()
+    private var nextId: Long = 0L
+
+    fun generate(tasks: Array<JsonValue>, callback: (GeneratorContext) -> String?): JsonValue {
+        val bodies = ArrayList<JsonValue>()
+        for (item in tasks) {
+            val task = GeneratorTask(item)
+            for (entry in item.items("methods")) {
+                val method = PendingMethod(entry)
+                val ctx = GeneratorContext(this, task, method)
+                try {
+                    val source = callback(ctx) ?: continue
+                    bodies
+                        .add(
+                            jsonObject {
+                                add("method", method.id.wire)
+                                add("source", JsonValue.fromString(source))
+                            }
+                        )
+                } catch (failure: GenerationError) {
+                    ctx
+                        .report(
+                            Severity.Error,
+                            failure.detail,
+                            failure.location,
+                            failure.notes,
+                            failure.code
+                        )
+                } catch (failure: QueryException) {
+                    val reports = failure.diagnostics
+                    val detail = if (reports.size == 0L)
+                        failure.error.text("message")
+                    else
+                        reports[0L].text("message")
+                    ctx.report(Severity.Error, "compiler query failed: " + detail)
+                }
+            }
+        }
+        val reports = JsonValue.fromArray(diagnostics)
+        return jsonObject {
+            add("bodies", JsonValue.fromArray(bodies))
+            add("diagnostics", reports)
+        }
+    }
+
+    fun query(context: MethodId, query: JsonValue): JsonValue {
+        nextId += 1L
+        val id = nextId.toString()
+        writeFrame(
+            output,
+            jsonObject {
+                add("jsonrpc", JsonValue.fromString("2.0"))
+                add("id", JsonValue.fromString(id))
+                add("method", JsonValue.fromString("compiler/query"))
+                add(
+                    "params",
+                    jsonObject {
+                        add("context", context.wire)
+                        add("query", query)
+                    }
+                )
+            }
+        )
+        val response = readFrame(input)
+        if (response.text("id") !=
+            id ||
+            response.containsKey("method") ||
+            response.containsKey("result") ==
+            response.containsKey("error")
+        )
+            throw ProtocolException("invalid compiler/query response for " + id)
+        if (response.containsKey("error")) throw QueryException(response.field("error"))
+        return response.field("result")
+    }
+}

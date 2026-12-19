@@ -1,0 +1,108 @@
+package scoop.generator.cli
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+// User parsers report their shape at runtime.
+internal struct Parser(val expression: String, val label: String, val repeated: Boolean? = None)
+
+internal fun Cli.fieldParser(ty: TypeExpr, origin: JsonValue): Parser {
+    val expected = parser.apply([ty])
+    var injected: String? = None
+    for (slot in dependencies) {
+        if (ctx.typeRelation(TypeRelation.Subtype, slot.applied, expected)) {
+            if (injected != None)
+                throw GenerationError(
+                    "ambiguous primary val dependencies for a CLI field parser",
+                    Some(origin)
+                )
+            injected = Some("this." + ident(slot.name))
+        }
+    }
+    val info = ctx.describe(ty)
+    val label = info.text("name")
+    if (injected != None) return Parser(injected!!, label)
+    val parsers = name("CliParsers")
+    for (
+        scalar in [
+            "String",
+            "Char",
+            "Boolean",
+            "Int8",
+            "Int16",
+            "Int",
+            "Long",
+            "UInt8",
+            "UInt16",
+            "UInt",
+            "ULong",
+            "Float",
+            "Double"
+        ]
+    ) {
+        if (ty.isDeclaration(ctx.coreId(scalar))) {
+            val member = scalar.slice(0L, 1L).lowercaseAscii() +
+                scalar.slice(1L, scalar.charLength) +
+                "Value"
+            return Parser(parsers + "." + member, scalar, Some(false))
+        }
+    }
+    val args = ty.arguments
+    if (args.size == 1L) {
+        for (
+            (owner, factory) in [
+                ("Option", "optional"),
+                ("Array", "array"),
+                ("MutableArray", "mutableArray"),
+                ("ArrayList", "arrayList")
+            ]
+        ) {
+            if (!ty.isDeclaration(ctx.coreId(owner))) continue
+            val child = fieldParser(args[0L], origin)
+            if (owner != "Option" && child.repeated == Some(true))
+                throw GenerationError(
+                    "nested sequences require an explicit CLI value parser",
+                    Some(origin)
+                )
+            return Parser(
+                f"${parsers}.${factory}(${child.expression})", child.label,
+                if (owner == "Option") child.repeated else Some(true)
+            )
+        }
+    }
+    val kind = info.field("shape").optional("nominalKind")
+    if (kind?.text("kind") == Some("enum") && kind!!["integral"]?.asBoolean() != Some(true)) {
+        val variants = Members(ctx.membersOf(ty)).variants
+        if (variants.size > 0L && variants.all { v -> v.text("style") == "unit" }) {
+            val target = names.spelling(ty)
+            val adapter = name("CliFieldParser")
+            val shape = name("CliValueShape")
+            val choices = variants.map { v -> v.text("name") }
+            val arms = choices
+                .joinToString("\n") { key -> f"case ${literal(key)} -> ${target}.${ident(key)}" }
+            val expression = f"${adapter}<${target}>(${shape}.Choice(${
+                strings(choices)
+            })) { cliField -> when (cliField.readString()) {\n${
+                arms
+            }\nelse -> cliField.fail(\"unknown choice\")\n} }"
+            return Parser(expression, "", Some(false))
+        }
+    }
+    when (info.optional("visibleCompanion")) {
+        case Some(val companion) -> {
+            if (ctx.typeRelation(TypeRelation.Subtype, TypeExpr(companion), expected))
+                return Parser(names.spelling(ty) + ".Companion", label)
+        }
+
+        case None -> Unit
+    }
+    throw GenerationError(
+        f"no CLI value parser for ${
+            label
+        }; provide a CliValueParser dependency or a conforming companion",
+        Some(origin)
+    )
+}

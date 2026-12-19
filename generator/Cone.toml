@@ -1,0 +1,24 @@
+schema = 1
+
+[cone]
+group = "scoop"
+name = "scoop.generator"
+version = "0.1.0"
+kind = "library"
+description = "实现 Scoop 编译器生成器协议 v2，提供语义查询、诊断与方法体生成工具"
+categories = ["tools"]
+keywords = ["Scoop", "生成器", "注解", "JSON-RPC", "generator"]
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+documentation = { workspace = true }
+
+[dependencies]
+"scoop:scoop.core" = "0.1.0"
+"scoop:scoop.std" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.platform" = { version = "0.1.1", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.json" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+
+[test-dependencies]
+"scoop:scoop.test" = "0.1.0"

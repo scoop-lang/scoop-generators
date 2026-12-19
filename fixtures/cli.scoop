@@ -1,0 +1,9 @@
+//! dep: scoop:scoop.cli:0.1.1
+import scoop.cli.*
+
+struct Invalid(@CliFlag val value: String) {
+    @GenerateWith("scoop.cli", ["CliArguments<Invalid>"])
+    companion object : CliArguments<Invalid>
+}
+
+fun main() {}

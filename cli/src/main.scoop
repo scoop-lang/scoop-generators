@@ -1,0 +1,152 @@
+package scoop.generator.cli
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+fun main() {
+    runGenerator("scoop.cli") { ctx -> generate(ctx) }
+}
+
+private fun generate(ctx: GeneratorContext): String? {
+    val binding = ctx.method.name == "bind"
+    if (!binding && ctx.method.name != "entries") return None
+    val req = ctx.unaryRequirement(["scoop", "cli", "CliArguments"]) ?: return None
+    return Some(Cli(ctx, req.provider).emit(req.target, binding))
+}
+
+internal class Cli(val ctx: GeneratorContext, val library: ConeId) {
+    val names: Names = Names(ctx)
+    val option: NominalId = ctx.coreId("Option")
+    val parser: NominalId = ctx.nominalId(library, ["scoop", "cli", "CliValueParser"])
+    val dependencies: List<Slot> = Members(ctx.membersOf(ctx.task.owner)).dependencies()
+
+    fun name(member: String): String = names.useType(["scoop", "cli", member])
+
+    fun slots(target: TypeExpr, binding: Boolean): List<Slot> {
+        val shape = ctx.describe(target).field("shape")
+        if (shape.text("kind") != "nominal" || !isRecord(shape.field("nominalKind")))
+            throw GenerationError(
+                "automatic CLI arguments require a struct or final class without a class base"
+            )
+        val members = Members(ctx.membersOf(target))
+        val primary = members.primary(binding)
+        for (stored in members.stored()) {
+            if (!stored.plainStorage || !primary.any { s -> s.mapped && s.name == stored.name })
+                throw GenerationError(
+                    f"CLI member `${stored.name}` requires ordinary primary constructor storage",
+                    Some(stored.origin)
+                )
+        }
+        return primary
+    }
+}
+
+internal fun strings(values: List<String>): String = values
+    .joinToString(", ", "[", "]") { value -> literal(value) }
+
+private fun ignored(slot: Slot, nullable: Boolean, option: String): Argument {
+    if (slot.hasDefault) return Argument.Omitted
+    if (nullable) return Argument.Supplied(option + ".None")
+    throw GenerationError(
+        "CliIgnore requires a constructor default or a field declared as Option",
+        Some(slot.origin)
+    )
+}
+
+private fun Cli.emit(target: TypeExpr, binding: Boolean): String {
+    val fields = slots(target, binding)
+    val params = ctx.method.parameters
+    if (params.size != (if (binding) 1L else 0L))
+        throw GenerationError("invalid CliArguments method signature")
+    val values = if (binding) ident(params[0L].text("name")) else ""
+    val body = Body()
+    val arguments = ArrayList<(String, Argument)>()
+    val entries = ArrayList<String>()
+    val layout = Layout()
+    val entryTy = name("CliEntry")
+    val roleTy = name("CliRole")
+    val shapeTy = name("CliValueShape")
+    val parserTy = name("CliValueParser")
+    val opt = names.core("Option")
+
+    for (slot in fields) {
+        if (!slot.mapped)
+            throw GenerationError(
+                f"CLI constructor parameter `${slot.name}` has no corresponding member",
+                Some(slot.origin)
+            )
+        val settings = options(slot)
+        val nullable = slot.declared.isDeclaration(option)
+        if (settings.ignore) {
+            arguments.add((slot.name, ignored(slot, nullable, opt)))
+            continue
+        }
+        val selected = fieldParser(slot.applied, slot.origin)
+        val required = settings.required || (!nullable && !slot.hasDefault)
+        layout.add(settings, required, selected.repeated, slot.origin)
+        val key = literal(slot.name)
+        val ty = names.spelling(slot.applied)
+        val local = body.name()
+        val source = f"val ${local}: ${parserTy}<${ty}> = ${selected.expression}"
+        if (binding) {
+            val arg = if (required) {
+                val field = body.save(f"${values}.required(${key})")
+                body.line(source)
+                Argument.Supplied(body.save(f"${local}.parseValue(${field})"))
+            } else {
+                val value = body.name()
+                val field = body.name()
+                val lookup = f"${values}.optional(${key})"
+                body
+                    .optionalArgument(
+                        ctx,
+                        slot,
+                        ty,
+                        opt,
+                        lookup,
+                        value,
+                        field,
+                        source,
+                        f"${local}.parseValue(${field})"
+                    )
+            }
+            arguments.add((slot.name, arg))
+        } else {
+            val(role, shape) = when (settings.role) {
+                case Role.Flag -> (roleTy + ".Flag", shapeTy + ".Flag")
+
+                case Role.Option -> {
+                    body.line(source)
+                    (roleTy + ".Option", local + ".shape()")
+                }
+
+                case Role.Argument(val index) -> {
+                    body.line(source)
+                    (f"${roleTy}.Argument(${index}L)", local + ".shape()")
+                }
+            }
+            val label = if (settings.label == "") selected.label else settings.label
+            val parts = [
+                key,
+                role,
+                shape,
+                strings(settings.names),
+                strings(settings.negative),
+                literal(settings.help),
+                literal(label),
+                literal(settings.defaultText),
+                required.toString(),
+                slot.hasDefault.toString()
+            ]
+            entries.add(entryTy + parts.joinToString(", ", "(", ")"))
+        }
+    }
+    layout.validatePositions()
+    if (binding)
+        body.construct(names.spelling(target), true, arguments, opt)
+    else
+        body.line(entries.joinToString(",\n", "return [", "]"))
+    return names.finish(body)
+}

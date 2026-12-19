@@ -1,0 +1,185 @@
+package scoop.generator
+
+import scoop.bytes.ByteArrayBuilder
+import scoop.json.*
+import scoop.platform.io.*
+import scoop.platform.memory.NativeByteBuffer
+import scoop.test.*
+import scoop.text.*
+
+private class Input(text: String, private val chunk: Long = 7L) : ByteSource {
+    private val bytes: Array<Byte> = text.toByteArray()
+    private var offset: Long = 0L
+    public override fun readInto(buffer: NativeByteBuffer, count: Long): Long {
+        var n = bytes.size - offset
+        if (n > count) n = count
+        if (n > chunk) n = chunk
+        buffer.writeBytes(bytes, offset, n)
+        offset += n
+        return n
+    }
+}
+
+private class Output : ByteSink {
+    private val bytes: ByteArrayBuilder = ByteArrayBuilder()
+    var flushes: Int = 0
+    public override fun writeFrom(buffer: NativeByteBuffer, count: Long): Long {
+        val n = if (count > 3L) 3L else count
+        bytes.append(buffer.readBytes(n))
+        return n
+    }
+    public override fun flush() {
+        flushes += 1
+    }
+    fun source(): ByteSource = Input(String.fromUtf8(bytes.toByteArray()))
+}
+
+private fun frame(text: String): String = "Content-Type: application/json\r\nContent-Length: " +
+    text.byteLength.toString() +
+    "\r\n\r\n" +
+    text
+
+private fun request(version: Long = 2L): String = frame(
+    "{\"jsonrpc\":\"2.0\",\"id\":\"run\",\"method\":\"generator/generate\",\"params\":{" +
+        "\"generator\":\"test\",\"protocolVersion\":" +
+        version.toString() +
+        ",\"currentCone\":\"app\",\"coreCone\":\"core\",\"tasks\":[{\"owner\":{},\"bindings\":[],\"methods\":[" +
+        "{\"method\":{\"kind\":\"function\",\"id\":\"a\"},\"origin\":{},\"requirements\":[],\"signature\":{\"name\":\"中文\",\"parameters\":[]}}," +
+        "{\"method\":{\"kind\":\"function\",\"id\":\"b\"},\"origin\":{},\"requirements\":[],\"signature\":{\"name\":\"other\",\"parameters\":[]}}]}]}}"
+)
+
+@Test
+private class ProtocolTests {
+    @Test
+    fun roundTrip() {
+        val output = Output()
+        val response = frame(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"types\":[{\"name\":\"类型\"}]}}"
+        )
+        runGenerator("test", Input(request() + response, 8192L), output) { ctx ->
+            if (ctx.method.name == "other") throw GenerationError("bad field")
+            assertEquals("类型", ctx.describe(ctx.task.owner).text("name"))
+            assertEquals("类型", ctx.describe(ctx.task.owner).text("name"))
+            ctx.report(Severity.Warning, "注意")
+            Some("{ return \"中文\" }")
+        }
+        val stream = output.source()
+        val params = readFrame(stream).field("params")
+        assertEquals("a", params.field("context").text("id"))
+        assertEquals("describeTypes", params.field("query").text("kind"))
+        val reply = readFrame(stream)
+        assertEquals("run", reply.text("id"))
+        val result = reply.field("result")
+        assertEquals("{ return \"中文\" }", result.field("bodies")[0L].text("source"))
+        assertEquals("warning", result.field("diagnostics")[0L].text("severity"))
+        assertEquals("b", result.field("diagnostics")[1L].field("method").text("id"))
+        assertEquals(2, output.flushes)
+        assertEquals(0L, stream.readAllBytes().size)
+    }
+
+    @Test
+    fun recoverQueryError() {
+        val problem = frame(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"error\":{\"code\":-32000,\"message\":\"bad\",\"data\":{\"diagnostics\":[{\"message\":\"detail\"}]}}}"
+        )
+        val ok = frame("{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"locations\":[null]}}")
+        val output = Output()
+        runGenerator("test", Input(request() + problem + ok, 1L), output) { ctx ->
+            if (ctx.method.name == "other") return@runGenerator None
+            val error = assertFailsWith<QueryException> { val _ = ctx.describeBodies([]) }
+            assertEquals("detail", error.diagnostics[0L].text("message"))
+            assertEquals(JsonValueKind.Null, ctx.sourceLocation([jsonObject {}])[0L].kind)
+            Some("{}")
+        }
+        assertEquals(3, output.flushes)
+    }
+
+    @Test
+    fun annotationQueriesAndDiagnosticNotes() {
+        val output = Output()
+        val reply = frame(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"targets\":[],\"declarations\":[null]}}"
+        )
+        runGenerator("test", Input(request() + reply), output) { ctx ->
+            if (ctx.method.name == "other") return@runGenerator None
+            val descriptions = ctx.describeAnnotations([], [AnnotationId("id")])
+            assertEquals(JsonValueKind.Null, descriptions.field("declarations")[0L].kind)
+            ctx
+                .report(
+                    Severity.Warning,
+                    "annotation",
+                    notes = [
+                        DiagnosticNote(
+                            "outer",
+                            importPath = ["a", "b"],
+                            notes = [DiagnosticNote("nested", code = Some("EXAMPLE_NOTE"))]
+                        )
+                    ]
+                )
+            None
+        }
+        val stream = output.source()
+        val query = readFrame(stream).field("params").field("query")
+        assertEquals("describeAnnotations", query.text("kind"))
+        assertEquals("id", query.field("declarations")[0L].asString())
+        val result = readFrame(stream).field("result")
+        assertEquals(0L, result.field("bodies").size)
+        val note = result.field("diagnostics")[0L].field("notes")[0L]
+        assertEquals("b", note.field("importPath")[1L].asString())
+        assertEquals("EXAMPLE_NOTE", note.field("notes")[0L].text("code"))
+    }
+
+    @Test
+    fun largeAndTruncatedMessages() {
+        val value = "雪".repeat(24000L)
+        val payload = "{\"jsonrpc\":\"2.0\",\"text\":\"" + value + "\"}"
+        assertEquals(value, readFrame(Input(frame(payload), 137L)).text("text"))
+        assertFailsWith<UnexpectedEofException> {
+            val _ = readFrame(Input("Content-Length: 9223372036854775807\r\n\r\n{}"))
+        }
+    }
+
+    @Test
+    fun rejectsInvalidRequests() {
+        for (
+            (request, code) in [
+                ("{\"jsonrpc\":\"2.0\",\"id\":\"x\"}", -32600L),
+                ("{\"jsonrpc\":\"2.0\",\"method\":\"other\",\"id\":\"x\"}", -32601L),
+                ("{\"jsonrpc\":\"2.0\",\"method\":\"generator/generate\",\"id\":\"x\"}", -32602L)
+            ]
+        ) {
+            val output = Output()
+            runGenerator("test", Input(frame(request)), output) { _ ->
+                throw IllegalStateException()
+            }
+            assertEquals(code, readFrame(output.source()).field("error").field("code").asLong())
+        }
+    }
+
+    @Test
+    fun rejectsInvalidFramesAndVersions() {
+        val output = Output()
+        runGenerator("test", Input(request(3L)), output) { _ -> throw IllegalStateException() }
+        assertEquals(-32602L, readFrame(output.source()).field("error").field("code").asLong())
+        for (
+            header in [
+                "",
+                "Content-Length: -1\r\n",
+                "Content-Length: 9223372036854775808\r\n",
+                "Content-Length: 1\r\nContent-Length: 1\r\n"
+            ]
+        ) {
+            assertFailsWith<ProtocolException> { val _ = readFrame(Input(header + "\r\n")) }
+        }
+        assertFailsWith<UnexpectedEofException> {
+            val _ = readFrame(Input("Content-Length: 5\r\n\r\n{}"))
+        }
+        val wrong = frame("{\"jsonrpc\":\"2.0\",\"id\":\"99\",\"result\":{}}")
+        assertFailsWith<ProtocolException> {
+            runGenerator("test", Input(request() + wrong), Output()) { ctx ->
+                val _ = ctx.describeMembers([])
+                None
+            }
+        }
+    }
+}

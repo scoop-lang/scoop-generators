@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      skip-tests:
+        description: Only resolve Scoop for a dry run or a commit with successful main CI
+        type: boolean
+        default: false
+    outputs:
+      scoop-version:
+        value: ${{ jobs.scoop.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    uses: scoop-lang/scoop-base-cones/.github/workflows/latest-scoop.yml@527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
+
+  sources:
+    needs: scoop
+    if: ${{ !inputs.skip-tests }}
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: xcode-27
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc-ucrt
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: scoop-lang/scoop-base-cones/.github/actions/install-scoop@527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
+        with:
+          version: ${{ needs.scoop.outputs.version }}
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Test the client, build all generators and check their consumers
+        run: ./test.sh
+
+  package:
+    needs: scoop
+    if: ${{ !inputs.skip-tests }}
+    runs-on: ubuntu-26.04
+    outputs:
+      sample: ${{ steps.sample.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: scoop-lang/scoop-base-cones/.github/actions/install-scoop@527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
+        with:
+          version: ${{ needs.scoop.outputs.version }}
+      - name: Package all release Cones
+        run: |
+          scoop pm package --offline --target-dir "$RUNNER_TEMP/packages" \
+            -p scoop:scoop.generator -p scoop:scoop-codec-generator \
+            -p scoop:scoop-cli-generator -p scoop:scoop-db-generator
+      - name: Select the Cone for the registry smoke test
+        id: sample
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import tomllib
+          from pathlib import Path
+          cone = tomllib.loads(Path('generator/Cone.toml').read_text())['cone']
+          print(f"tag={cone['group']}/{cone['name']}/v{cone['version']}")
+          PY
+
+  candidate:
+    needs: [scoop, package]
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    uses: scoop-lang/scoop-base-cones/.github/workflows/publish-cone.yml@527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
+    with:
+      scoop-version: ${{ needs.scoop.outputs.version }}
+      tag: ${{ needs.package.outputs.sample }}
+      collection: base
+      tools-ref: 527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1

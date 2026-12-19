@@ -1,0 +1,130 @@
+package scoop.generator
+
+import scoop.collections.*
+import scoop.json.*
+
+public const val PROTOCOL_VERSION: Long = 2L
+
+/** Access a required member without confusing a missing property with JSON null. */
+public fun JsonValue.field(name: String): JsonValue = this[name] ?:
+    throw ProtocolException("missing protocol field " + name)
+
+public fun JsonValue.text(name: String): String = field(name).asString()
+
+public fun JsonValue.items(name: String): Array<JsonValue> = field(name).elements()
+
+public fun JsonValue.optional(name: String): JsonValue? {
+    val value = this[name] ?: return None
+    return if (value.kind == JsonValueKind.Null) None else Some(value)
+}
+
+public struct ConeId(val value: String)
+
+public struct AnnotationId(val value: String)
+
+public struct NominalId(val value: String, val generic: Boolean)
+
+public struct MethodId(val wire: JsonValue)
+
+/** Signature type in its original binder context, including structural types. */
+public struct TypeExpr(val wire: JsonValue) {
+    public val kind: String get() = wire.text("kind")
+    public val arguments: Array<TypeExpr>
+        get() = if (kind == "nominalApplication") typeList(wire.field("arguments")) else []
+    public val elements: Array<TypeExpr> get() = typeList(wire.field("elements"))
+    public fun isDeclaration(id: NominalId): Boolean = kind ==
+        (if (id.generic) "nominalApplication" else "nominal") &&
+        wire.text("declaration") ==
+        id.value
+}
+
+private fun typeList(values: JsonValue): Array<TypeExpr> = Array<TypeExpr>(values.size) { i ->
+    TypeExpr(values[i])
+}
+
+internal fun typeArray(types: List<TypeExpr>): JsonValue = jsonArray {
+    for (ty in types)
+        add(ty.wire)
+}
+
+public fun NominalId.apply(arguments: List<TypeExpr>): TypeExpr {
+    if (generic != (arguments.size > 0L))
+        throw IllegalArgumentException(Some("type arguments do not match declaration kind"))
+    val declaration = value
+    val tag = if (generic) "nominalApplication" else "nominal"
+    return TypeExpr(
+        jsonObject {
+            add("kind", JsonValue.fromString(tag))
+            add("declaration", JsonValue.fromString(declaration))
+            if (arguments.size > 0L) add("arguments", typeArray(arguments))
+        }
+    )
+}
+
+/** Each task keeps the complete owner application and selected interface bindings. */
+public class GeneratorTask internal constructor(public val wire: JsonValue) {
+    public val owner: TypeExpr = TypeExpr(wire.field("owner"))
+    public val bindings: Array<JsonValue> = wire.items("bindings")
+}
+
+public class PendingMethod internal constructor(public val wire: JsonValue) {
+    public val id: MethodId = MethodId(wire.field("method"))
+    public val origin: JsonValue = wire.field("origin")
+    public val signature: JsonValue = wire.field("signature")
+    public val name: String = signature.text("name")
+    public val parameters: Array<JsonValue> = signature.items("parameters")
+    public val requirements: Array<JsonValue> = wire.items("requirements")
+    public val interfaces: List<TypeExpr> = requirements
+        .map { req -> TypeExpr(req.field("interface")) }
+}
+
+public enum Severity {
+    Error, Warning
+}
+
+public struct DiagnosticNote(
+    val detail: String,
+    val location: JsonValue? = None,
+    val code: String? = None,
+    val importPath: Array<String> = [],
+    val notes: Array<DiagnosticNote> = []
+)
+
+internal fun noteArray(notes: Array<DiagnosticNote>): JsonValue = jsonArray {
+    for (note in notes) {
+        add(
+            jsonObject {
+                if (note.code != None) add("code", JsonValue.fromString(note.code!!))
+                add("message", JsonValue.fromString(note.detail))
+                add("location", note.location ?: JsonValue.nullValue())
+                add("notes", noteArray(note.notes))
+                add(
+                    "importPath",
+                    jsonArray {
+                        for (part in note.importPath)
+                            add(JsonValue.fromString(part))
+                    }
+                )
+            }
+        )
+    }
+}
+
+public class GenerationError public constructor(
+    public val detail: String,
+    public val location: JsonValue? = None,
+    public val notes: Array<DiagnosticNote> = [],
+    public val code: String? = None
+) : Exception(Some(detail))
+
+/** Failed semantic queries preserve the complete compiler error, including diagnostics. */
+public class QueryException internal constructor(
+    public val error: JsonValue
+) : Exception(Some(error.text("message"))) {
+    public val diagnostics: Array<JsonValue>
+        get() {
+            val data = error.optional("data") ?: return []
+            if (data.kind != JsonValueKind.Object) return []
+            return data["diagnostics"]?.elements() ?: []
+        }
+}

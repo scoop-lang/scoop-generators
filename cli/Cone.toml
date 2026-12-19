@@ -1,0 +1,21 @@
+schema = 1
+
+[cone]
+group = "scoop"
+name = "scoop-cli-generator"
+version = "0.1.0"
+kind = "executable"
+description = "从 Scoop 构造参数和命令行注解生成 CliArguments 方法体"
+categories = ["tools", "command-line"]
+keywords = ["Scoop", "生成器", "命令行", "CLI"]
+authors = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+documentation = { workspace = true }
+
+[dependencies]
+"scoop:scoop.core" = "0.1.0"
+"scoop:scoop.std" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.json" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.generator" = { path = "../generator", version = "0.1.0" }

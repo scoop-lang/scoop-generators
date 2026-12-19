@@ -1,0 +1,128 @@
+package scoop.generator.source
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.json.*
+
+/** Only these literal defaults are safe to emit directly in the caller. */
+public enum SimpleDefault {
+    BooleanValue(Boolean), Absent, EmptyArray
+
+    internal fun source(option: String): String = when (this) {
+        case SimpleDefault.BooleanValue(val value) -> value.toString()
+        case SimpleDefault.Absent -> option + ".None"
+        case SimpleDefault.EmptyArray -> "[]"
+    }
+}
+
+public fun Slot.simpleDefault(ctx: GeneratorContext, option: NominalId): SimpleDefault? {
+    val ref = defaultRef ?: return None
+    val request = jsonObject {
+        add("owner", ref.field("owner"))
+        add("parameter", ref.field("parameter"))
+    }
+    val entry = ctx.describeDefaults([request])[0L]
+    if (entry.kind == JsonValueKind.Null) return None
+    val body = entry.field("definition").field("body")
+    if (body.field("statements").size != 0L) return None
+    val op = body.field("value").field("operation")
+    val kind = op.text("kind")
+    if (kind == "booleanLiteral")
+        return Some(SimpleDefault.BooleanValue(op.field("value").asBoolean()))
+    if (kind == "arrayLiteral" && op.field("elements").size == 0L)
+        return Some(SimpleDefault.EmptyArray)
+    if (declared.isDeclaration(option) &&
+        (kind == "noneLiteral" || (kind == "variantConstruct" && op.field("arguments").size == 0L))
+    )
+        return Some(SimpleDefault.Absent)
+    return None
+}
+
+public enum Argument {
+    Supplied(String),
+    Omitted,
+    Optional(String),
+    Defaulted(String, String, String)
+}
+
+/** Keep absence distinct from a supplied Option.None, and bind the parser only on presence. */
+public fun Body.optionalArgument(
+    ctx: GeneratorContext,
+    slot: Slot,
+    fieldType: String,
+    option: String,
+    lookup: String,
+    value: String,
+    child: String,
+    binding: String,
+    decoded: String
+): Argument {
+    val supplied = if (slot.hasDefault) f"${option}.Some(${decoded})" else decoded
+    val ty = if (slot.hasDefault) f"${option}<${fieldType}>" else fieldType
+    line(
+        f"val ${value}: ${ty} = when (${lookup}) {\ncase ${option}.Some(val ${child}) -> { ${
+            binding
+        }\n${supplied} }\ncase ${option}.None -> ${option}.None\n}"
+    )
+    if (!slot.hasDefault) return Argument.Supplied(value)
+    return when (slot.simpleDefault(ctx, ctx.coreId("Option"))) {
+        case Some(val fallback) -> Argument.Defaulted(value, fieldType, fallback.source(option))
+        case None -> Argument.Optional(value)
+    }
+}
+
+/** Branch only on arguments that must be omitted to run their definition-site default. */
+public fun Body.construct(
+    target: String,
+    named: Boolean,
+    args: List<(String, Argument)>,
+    option: String
+) {
+    emitCall(this, target, named, args, option, 0L, ArrayList<String>())
+}
+
+private fun emitCall(
+    body: Body,
+    target: String,
+    named: Boolean,
+    args: List<(String, Argument)>,
+    option: String,
+    start: Long,
+    actual: ArrayList<String>
+) {
+    for (i in start..<args.size) {
+        val(name, arg) = args[i]
+        val prefix = if (named) ident(name) + " = " else ""
+        when (arg) {
+            case Argument.Supplied(val value) -> actual.add(prefix + value)
+            case Argument.Omitted -> Unit
+
+            case Argument.Defaulted(val presence, val ty, val fallback) -> {
+                val value = body.name()
+                val provided = body.name()
+                body
+                    .line(
+                        f"val ${value}: ${ty} = when (${presence}) {\ncase ${option}.Some(val ${
+                            provided
+                        }) -> ${provided}\ncase ${option}.None -> ${fallback}\n}"
+                    )
+                actual.add(prefix + value)
+            }
+
+            case Argument.Optional(val presence) -> {
+                val value = body.name()
+                body.line(f"when (${presence}) {\ncase ${option}.Some(val ${value}) -> {")
+                val supplied = ArrayList<String>()
+                for (item in actual)
+                    supplied.add(item)
+                supplied.add(prefix + value)
+                emitCall(body, target, named, args, option, i + 1L, supplied)
+                body.line(f"}\ncase ${option}.None -> {")
+                emitCall(body, target, named, args, option, i + 1L, actual)
+                body.line("}\n}")
+                return
+            }
+        }
+    }
+    body.line("return " + target + actual.joinToString(", ", "(", ")"))
+}

@@ -1,0 +1,64 @@
+package scoop.generator
+
+import scoop.bytes.ByteArrayBuilder
+import scoop.json.*
+import scoop.platform.io.*
+import scoop.platform.memory.NativeByteBuffer
+import scoop.text.*
+
+/** A malformed frame or invalid JSON-RPC conversation. */
+public class ProtocolException public constructor(detail: String) : Exception(Some(detail))
+
+internal fun readFrame(input: ByteSource): JsonValue {
+    var length: Long? = None
+    while (true) {
+        val line = input.readLine() ?: throw UnexpectedEofException()
+        if (line == "") break
+        val split = line.indexOf(':')
+        if (split <= 0L) throw ProtocolException("invalid generator header")
+        val name = line.slice(0L, split).lowercaseAscii()
+        if (name == "content-length") {
+            if (length != None) throw ProtocolException("duplicate Content-Length")
+            val value = line.slice(split + 1L, line.charLength).trim()
+            for (c in value) {
+                if (c < '0' || c > '9') throw ProtocolException("invalid Content-Length")
+            }
+            length = value.toLongOrNone()
+            if (length == None) throw ProtocolException("invalid Content-Length")
+        }
+    }
+    val size = length ?: throw ProtocolException("missing Content-Length")
+    if (size <= 0L) throw ProtocolException("empty generator frame")
+    val message = Json.parse(readPayload(input, size))
+    if (message.kind != JsonValueKind.Object || message["jsonrpc"]?.asString() != Some("2.0"))
+        throw ProtocolException("expected JSON-RPC 2.0 object")
+    return message
+}
+
+// A large declared length can be truncated. Grow only as bytes actually arrive.
+private fun readPayload(input: ByteSource, size: Long): String {
+    val capacity = if (size < 65536L) size else 65536L
+    return NativeByteBuffer
+        .allocate(capacity)
+        .use { buffer ->
+            input.readFully(buffer)
+            if (size == capacity) return@use String.fromUtf8(buffer.readBytes(size))
+            val bytes = ByteArrayBuilder(capacity)
+            bytes.append(buffer.readBytes(capacity))
+            while (bytes.size < size) {
+                buffer.clear()
+                val remaining = size - bytes.size
+                val count = if (remaining < capacity) remaining else capacity
+                input.readFully(buffer, count)
+                bytes.append(buffer.readBytes(count))
+            }
+            String.fromUtf8(bytes.toByteArray())
+        }
+}
+
+internal fun writeFrame(output: ByteSink, message: JsonValue) {
+    val text = Json.stringify(message)
+    output.writeText("Content-Length: " + text.byteLength.toString() + "\r\n\r\n")
+    output.writeText(text)
+    output.flush()
+}

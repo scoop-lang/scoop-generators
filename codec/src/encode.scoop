@@ -1,0 +1,113 @@
+package scoop.generator.codec
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+
+internal fun Codec.encode(body: Body, value: String, encoder: String) {
+    val kind = targetKind()
+    if (kind == "tuple") {
+        writeTuple(body, target, value, encoder)
+        return
+    }
+    val members = targetMembers()
+    val outer = body.save(encoder + ".keyed()")
+    if (kind == "enum") {
+        val alias = body.name()
+        body.line(f"typealias ${alias} = ${names.spelling(target)}")
+        body.line(f"when (${value}) {")
+        val seen = HashSet<String>()
+        for (variant in members.variants) {
+            val wire = variantName(variant, seen)
+            val slots = payload(members, variant)
+            val bindings = ArrayList<String>()
+            val patterns = ArrayList<String>()
+            val style = variant.text("style")
+            for (slot in slots) {
+                val name = body.name()
+                val part = if (settings(slot).ignore) "_" else "val " + name
+                patterns.add(if (style == "named") ident(slot.name) + ": " + part else part)
+                bindings.add(name)
+            }
+            val pattern = when (style) {
+                case "unit" -> ""
+                case "named" -> patterns.joinToString(", ", " { ", " }")
+                else -> patterns.joinToString(", ", "(", ")")
+            }
+            val tag = ident(variant.text("name"))
+            body.line(f"case ${alias}.${tag}${pattern} -> {")
+            val child = body.save(f"${outer}.field(${literal(wire)})")
+            val keyed = style != "positional"
+            val fields = body.save(child + (if (keyed) ".keyed()" else ".unkeyed()"))
+            writeFields(body, fields, keyed, slots, bindings)
+            body.line(fields + ".end()\n}")
+        }
+        body.line("}")
+    } else {
+        val slots = members.stored()
+        writeFields(body, outer, true, slots, slots.map { slot -> value + "." + ident(slot.name) })
+    }
+    body.line(outer + ".end()")
+}
+
+private fun Codec.directlyNone(slot: Slot): Boolean {
+    if (!slot.declared.isDeclaration(option)) return false
+    if (!slot.hasDefault) return true
+    return when (slot.simpleDefault(ctx, option)) {
+        case Some(SimpleDefault.Absent) -> true
+        else -> false
+    }
+}
+
+private fun Codec.writeFields(
+    body: Body,
+    container: String,
+    keyed: Boolean,
+    slots: List<Slot>,
+    access: List<String>
+) {
+    val seen = HashSet<String>()
+    for (i in 0L..<slots.size) {
+        val slot = slots[i]
+        val config = settings(slot)
+        if (config.ignore) continue
+        if (!slot.plainStorage || !slot.readable)
+            throw GenerationError(
+                f"automatic encode requires readable storage for `${
+                    slot.name
+                }`; provide an explicit encode implementation or mark it Serialize(ignore = true)",
+                Some(slot.origin)
+            )
+        val key = config.wire(slot.name)
+        if (keyed && !seen.add(key))
+            throw GenerationError(
+                f"automatic encode has duplicate field name `${key}`",
+                Some(slot.origin)
+            )
+        val value = body.save(access[i])
+        if (keyed && !config.required && !config.emitNull && directlyNone(slot)) {
+            val opt = names.core("Option")
+            body.line(f"when (${value}) {\ncase ${opt}.None -> {}\ncase ${opt}.Some(_) -> {")
+            writeChild(body, container, true, key, slot, value)
+            body.line("}\n}")
+        } else {
+            writeChild(body, container, keyed, key, slot, value)
+        }
+    }
+}
+
+private fun Codec.writeChild(
+    body: Body,
+    container: String,
+    keyed: Boolean,
+    key: String,
+    slot: Slot,
+    value: String
+) {
+    val child = body
+        .save(if (keyed) f"${container}.field(${literal(key)})" else container + ".element()")
+    val(local, binding) = receiver(body, slot.applied, Some(slot.origin))
+    body.line(binding)
+    body.line(f"${local}.encode(${value}, ${child})")
+}

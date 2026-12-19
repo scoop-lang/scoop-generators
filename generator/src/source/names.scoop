@@ -1,0 +1,122 @@
+package scoop.generator.source
+
+import scoop.collections.*
+import scoop.generator.*
+import scoop.json.*
+import scoop.text.*
+
+public fun ident(name: String): String = "`" + name + "`"
+
+public fun literal(text: String): String {
+    val result = StringBuilder()
+    result.append('"')
+    for (ch in text) {
+        when (ch) {
+            case '"' -> result.append("\\\"")
+            case '\\' -> result.append("\\\\")
+            case '\t' -> result.append("\\t")
+            case '\n' -> result.append("\\n")
+            case '\r' -> result.append("\\r")
+
+            else -> {
+                if (ch.code < 32 || (ch.code >= 127 && ch.code < 160))
+                    result.append("\\u{" + ch.code.toString(16) + "}")
+                else
+                    result.append(ch)
+            }
+        }
+    }
+    result.append('"')
+    return result.toString()
+}
+
+public fun tuple(items: List<String>): String = if (items.size == 1L)
+    "(" + items[0L] + ",)"
+else
+    items.joinToString(", ", "(", ")")
+
+/** Local imports use the actual declaration path, including any enclosing types. */
+public class Names public constructor(private val ctx: GeneratorContext) {
+    private val imports: LinkedHashMap<String, String> = LinkedHashMap<String, String>()
+
+    public fun useType(path: List<String>): String {
+        val full = path.joinToString(".") { part -> ident(part) }
+        return imports.getOrPut(full) { "generatedType" + imports.size.toString() }
+    }
+
+    public fun core(name: String): String = useType([name])
+
+    public fun spelling(ty: TypeExpr): String {
+        val info = ctx.describe(ty)
+        val shape = info.field("shape")
+        return when (shape.text("kind")) {
+            case "unit" -> core("Unit")
+            case "any" -> core("Any")
+
+            case "nominal" -> {
+                val path = shape.items("sourcePath").map { item -> item.asString() }
+                val cone = shape.field("origin").field("source").text("cone")
+                val name = if (path.size == 1L && cone != ctx.core.value)
+                    ident(path[0L])
+                else
+                    useType(path)
+                val args = ty.arguments
+                if (args.size == 0L)
+                    name
+                else
+                    name + args.joinToString(", ", "<", ">") { arg -> spelling(arg) }
+            }
+
+            case "parameter" -> ident(shape.field("parameter").text("name"))
+            case "companion" -> spelling(TypeExpr(ty.wire.field("host"))) + ".Companion"
+            case "tuple" -> tuple(ty.elements.map { element -> spelling(element) })
+            case "pointer" -> core("Ptr") + "<" + spelling(TypeExpr(ty.wire.field("pointee"))) + ">"
+            case "function" -> functionType(ty.wire)
+            case "nativeFunctionPointer" -> core("FunPtr") + "<" + functionType(ty.wire) + ">"
+            case "gcLeafNativeFunctionPointer" ->
+                core("GCLeafFunPtr") + "<" + functionType(ty.wire) + ">"
+            else -> throw GenerationError("type cannot be named in the generated method")
+        }
+    }
+
+    private fun functionType(ty: JsonValue): String {
+        val args = ty.items("parameters").joinToString(", ") { item -> spelling(TypeExpr(item)) }
+        val receiver = when (ty.optional("receiver")) {
+            case Some(val value) -> spelling(TypeExpr(value)) + "."
+            case None -> ""
+        }
+        val effect = if (ty["effect"]?.asString() == Some("suspend")) "suspend " else ""
+        return effect + receiver + "(" + args + ") -> " + spelling(TypeExpr(ty.field("result")))
+    }
+
+    public fun finish(body: Body): String {
+        val result = StringBuilder()
+        result.append("{\n")
+        for (entry in imports) {
+            result.append("import " + entry.key + " as " + entry.value + "\n")
+        }
+        result.append(body.text())
+        result.append("\n}")
+        return result.toString()
+    }
+}
+
+/** A nested adapter gets its own local names but shares its outer method's imports. */
+public class Body public constructor() {
+    private val lines: ArrayList<String> = ArrayList<String>()
+    private var count: Long = 0L
+    public fun name(): String {
+        val local = "generated" + count.toString()
+        count += 1L
+        return local
+    }
+    public fun line(source: String) {
+        lines.add(source)
+    }
+    public fun save(expression: String): String {
+        val local = name()
+        line("val " + local + " = " + expression)
+        return local
+    }
+    public fun text(): String = lines.joinToString("\n")
+}

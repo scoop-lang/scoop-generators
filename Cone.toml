@@ -1,0 +1,14 @@
+schema = 1
+
+[workspace]
+members = ["generator", "codec", "cli", "db", "integration"]
+
+[workspace.cone]
+authors = [{ name = "Scoop contributors", url = "https://github.com/scoop-lang" }]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/scoop-lang/scoop-generators"
+homepage = "https://scoop-lang.org/"
+documentation = "https://github.com/scoop-lang/scoop-generators/blob/main/README.md"
+
+[registry]
+default = "https://registry.scoop-lang.org/"
