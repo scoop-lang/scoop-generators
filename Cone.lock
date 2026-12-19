@@ -444,7 +444,7 @@ archive = "archives/scoop/scoop.asyncio/0.1.4.tar.zst"
 sha256 = "6b356f3cdf492316a5065d07a984844d3e831919166df73d82a75e289c8964f8"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.cli:0.1.1"
+coordinate = "scoop:scoop.cli:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -455,8 +455,8 @@ test-dependencies = []
 [resolutions.nodes.source]
 kind = "registry"
 registry = "https://registry.scoop-lang.org/"
-archive = "archives/scoop/scoop.cli/0.1.1.tar.zst"
-sha256 = "bd33dbf230a7b7f4a8bfa1d21c1dbe8a33819a028f8351c9a712118f69589b92"
+archive = "archives/scoop/scoop.cli/0.1.2.tar.zst"
+sha256 = "e12ad7a409f1c668243f8c5feb5901626ba462ae1fb7078e72f18e5c39d9b199"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.concurrent:0.1.3"
@@ -504,7 +504,7 @@ sha256 = "f2767d070c4bbdafe1a813c82263fdca8d739bd9aa7fc53370aa0b8cbb742d26"
 coordinate = "scoop:scoop.generator.integration:0.1.0"
 kind = "library"
 dependencies = [
-    "scoop:scoop.cli:0.1.1",
+    "scoop:scoop.cli:0.1.2",
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.db:0.1.1",
 ]
@@ -565,7 +565,7 @@ archive = "archives/scoop/scoop.asyncio/0.1.4.tar.zst"
 sha256 = "6b356f3cdf492316a5065d07a984844d3e831919166df73d82a75e289c8964f8"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.cli:0.1.1"
+coordinate = "scoop:scoop.cli:0.1.2"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -576,8 +576,8 @@ test-dependencies = []
 [resolutions.nodes.source]
 kind = "registry"
 registry = "https://registry.scoop-lang.org/"
-archive = "archives/scoop/scoop.cli/0.1.1.tar.zst"
-sha256 = "bd33dbf230a7b7f4a8bfa1d21c1dbe8a33819a028f8351c9a712118f69589b92"
+archive = "archives/scoop/scoop.cli/0.1.2.tar.zst"
+sha256 = "e12ad7a409f1c668243f8c5feb5901626ba462ae1fb7078e72f18e5c39d9b199"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.concurrent:0.1.3"
@@ -625,7 +625,7 @@ sha256 = "f2767d070c4bbdafe1a813c82263fdca8d739bd9aa7fc53370aa0b8cbb742d26"
 coordinate = "scoop:scoop.generator.integration:0.1.0"
 kind = "library"
 dependencies = [
-    "scoop:scoop.cli:0.1.1",
+    "scoop:scoop.cli:0.1.2",
     "scoop:scoop.core:0.1.0",
     "scoop:scoop.db:0.1.1",
 ]

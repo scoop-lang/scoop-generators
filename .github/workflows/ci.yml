@@ -52,34 +52,8 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: amd64
-      # The scoop.cli 0.1.1 registry archive predates Linux ARM64 support.
-      - if: matrix.target == 'aarch64-unknown-linux-gnu'
-        uses: actions/checkout@v7
-        with:
-          repository: scoop-lang/scoop-base-cones
-          ref: 527a51bb7df37a2159b4c9ee9a49d83fea9ec99299075949443001d8bfee88c1
-          path: .base
-          sparse-checkout: |
-            src/scoop.std
-            src/scoop.cli
-          persist-credentials: false
       - name: Test the client, build all generators and check their consumers
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          args=()
-          if [[ "$TARGET" == aarch64-unknown-linux-gnu ]]; then
-            # The single-file CLI diagnostic also needs the exact transitive std artifact.
-            cones="$RUNNER_TEMP/cones"
-            mkdir -p "$cones"
-            for name in scoop.std scoop.cli; do
-              cp -R ".base/src/$name" "$RUNNER_TEMP/$name"
-              scoop build "$RUNNER_TEMP/$name" --release --emit-slib --cone-path "$cones" \
-                -o "$cones/scoop/$name/0.1.1/cone.slib"
-            done
-            args=(--cone-path "$cones")
-          fi
-          ./test.sh "${args[@]}"
+        run: ./test.sh
 
   package:
     needs: scoop
