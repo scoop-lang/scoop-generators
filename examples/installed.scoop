@@ -1,0 +1,31 @@
+//! dep: scoop:scoop.cli:0.1.2
+//! dep: scoop:scoop.db:0.1.1
+//! dep: scoop:scoop.json:0.1.1
+
+import scoop.cli.*
+import scoop.db.row.*
+import scoop.json.Json
+
+struct Options(@CliArgument(position = 0L) @Serialize(rename = "file") val path: String) {
+    @GenerateWith("scoop.generator.cli", ["CliArguments<Options>"])
+    @GenerateWith("scoop.generator.db", ["RowWriter<Options>", "RowReader<Options>"])
+    @GenerateWith("scoop.generator.codec", ["ValueEncoder<Options>"])
+    companion object :
+        CliArguments<Options>,
+        RowWriter<Options>,
+        RowReader<Options>,
+        ValueEncoder<Options>
+}
+
+fun main(args: Array<String>) {
+    val parser = CliParser(CliConfig("show"), Options.Companion)
+    when (parser.parseCommandLine(args)) {
+        case CliResult.HelpRequested -> print(parser.help())
+
+        case CliResult.Parsed(val options) -> {
+            val row = Rows.encodeToRow(options, Options.Companion)
+            val restored = Rows.decodeFromRow(row, Options.Companion)
+            println(Json.encodeToString(restored, Options.Companion))
+        }
+    }
+}

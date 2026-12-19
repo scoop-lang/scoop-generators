@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop.generator"
-version = "0.1.0"
+version = "0.1.1"
 kind = "library"
 description = "实现 Scoop 编译器生成器协议 v2，提供语义查询、诊断与方法体生成工具"
 categories = ["tools"]

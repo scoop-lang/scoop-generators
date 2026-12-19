@@ -10,17 +10,25 @@ public fun runGenerator(
     input: ByteSource = standardInput,
     output: ByteSink = standardOutput,
     generate: (GeneratorContext) -> String?
+) = runGenerator([name], input, output, generate)
+
+/** Accept an installed name and any explicit bindings for the same generator. */
+public fun runGenerator(
+    names: List<String>,
+    input: ByteSource = standardInput,
+    output: ByteSink = standardOutput,
+    generate: (GeneratorContext) -> String?
 ) {
     BufferedSource(input)
         .use { source ->
             val request = readFrame(source)
-            val response = handleRequest(name, request, source, output, generate)
+            val response = handleRequest(names, request, source, output, generate)
             writeFrame(output, response)
         }
 }
 
 private fun handleRequest(
-    name: String,
+    names: List<String>,
     request: JsonValue,
     input: ByteSource,
     output: ByteSink,
@@ -38,8 +46,14 @@ private fun handleRequest(
     if (request.text("method") != "generator/generate")
         return rpcError(id, -32601L, "expected generator/generate")
     val params = request["params"] ?: JsonValue.nullValue()
-    if (!validBatch(params, name))
-        return rpcError(id, -32602L, f"expected a version ${PROTOCOL_VERSION} request for ${name}")
+    if (!validBatch(params, names)) {
+        val expected = names.joinToString(" or ")
+        return rpcError(
+            id,
+            -32602L,
+            f"expected a version ${PROTOCOL_VERSION} request for ${expected}"
+        )
+    }
     val session = Session(input, output, params)
     val result = session.generate(params.items("tasks"), generate)
     return jsonObject {
@@ -49,7 +63,7 @@ private fun handleRequest(
     }
 }
 
-private fun validBatch(params: JsonValue, name: String): Boolean {
+private fun validBatch(params: JsonValue, names: List<String>): Boolean {
     if (params.kind != JsonValueKind.Object) return false
     val version = params["protocolVersion"] ?: return false
     return version.kind ==
@@ -58,8 +72,7 @@ private fun validBatch(params: JsonValue, name: String): Boolean {
         PROTOCOL_VERSION.toString() &&
         params["generator"]?.kind ==
         Some(JsonValueKind.String) &&
-        params.text("generator") ==
-        name &&
+        names.contains(params.text("generator")) &&
         params["coreCone"]?.kind ==
         Some(JsonValueKind.String) &&
         params["currentCone"]?.kind ==

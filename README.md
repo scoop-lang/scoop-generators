@@ -2,16 +2,52 @@
 
 用 Scoop 实现的 generator 协议 v2 客户端和三个可独立运行的宿主程序。工作区使用 Scoop 0.1.1 验证。
 
-| Cone | 对外名称 | 负责的工作 |
+| 包坐标 | 安装后的 `@GenerateWith` 名称 | 负责的工作 |
 | --- | --- | --- |
-| [generator](generator/) | `scoop:scoop.generator` | 处理标准输入输出、语义查询、诊断和源码生成 |
-| [codec](codec/) | `scoop.codec` | 生成 `ValueEncoder.encode` 和 `ValueDecoder.decode` |
-| [cli](cli/) | `scoop.cli` | 生成 `CliArguments.entries` 和 `CliArguments.bind` |
-| [db](db/) | `scoop.db` | 生成 `RowWriter.writeRow` 和 `RowReader.readRow` |
+| [scoop:scoop.generator](generator/) | 库依赖 | 处理标准输入输出、语义查询、诊断和源码生成 |
+| [scoop:scoop-codec-generator](codec/) | `scoop.generator.codec` | 生成 `ValueEncoder.encode` 和 `ValueDecoder.decode` |
+| [scoop:scoop-cli-generator](cli/) | `scoop.generator.cli` | 生成 `CliArguments.entries` 和 `CliArguments.bind` |
+| [scoop:scoop-db-generator](db/) | `scoop.generator.db` | 生成 `RowWriter.writeRow` 和 `RowReader.readRow` |
 
-[Options](integration/src/options.scoop) 展示了同一个 companion 如何同时使用三个生成器。它把同一字段映射成位置参数、JSON 的 `file` 和数据库的 `path`。[集成测试](integration/tests/options.scoop) 实际执行了三种转换。
+## 安装和使用
 
-## 构建和使用
+包发布到注册表后，可按需安装。Windows 官方安装程序提供的命令是 `sco`。
+
+```sh
+scoop install scoop:scoop-codec-generator
+scoop install scoop:scoop-cli-generator
+scoop install scoop:scoop-db-generator
+scoop install --list
+```
+
+也可以在仓库根目录直接安装当前源码。
+
+```sh
+scoop install --path codec
+scoop install --path cli
+scoop install --path db
+```
+
+三个程序通过 `[tool.install]` 安装到 `$SCOOP_HOME/generators`，默认位于 `~/.scoop/generators`。在 `@GenerateWith` 中使用表中的名称，编译器会自动查找对应的程序。[示例](examples/installed.scoop) 解析位置参数，将它写入数据库行并读回，再输出 JSON。
+
+```sh
+scoop run examples/installed.scoop --release -- sample.txt
+# {"file":"sample.txt"}
+```
+
+## 沿用内置生成器的注解
+
+工具链保留了 `scoop.codec`、`scoop.cli` 和 `scoop.db`。已有项目可以用 `--generator` 将这些名字绑定到安装目录中的程序，保留原注解。
+
+```sh
+bin="${SCOOP_HOME:-$HOME/.scoop}/generators"
+scoop test integration --release \
+    --generator "scoop.codec=$bin/scoop.generator.codec" \
+    --generator "scoop.cli=$bin/scoop.generator.cli" \
+    --generator "scoop.db=$bin/scoop.generator.db"
+```
+
+## 从源码构建
 
 在仓库根目录运行。首次运行需要访问 Scoop 包仓库或使用已有的包缓存。
 
@@ -22,7 +58,7 @@ for name in codec cli db; do
 done
 ```
 
-Scoop 工具链已经内置了同名生成器。用 `--generator` 显式指定本仓库构建的程序，原来的 `@GenerateWith` 注解可以保持原样。
+[集成测试](integration/tests/options.scoop) 显式使用本次构建的程序，验证同一个 [companion](integration/src/options.scoop) 生成的命令行、JSON 和数据库转换。
 
 ```sh
 bin="$PWD/target/generators"
@@ -41,7 +77,7 @@ scoop test integration --release \
 ```toml
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.generator" = { path = "../scoop-generators/generator", version = "0.1.0" }
+"scoop:scoop.generator" = { path = "../scoop-generators/generator", version = "0.1.1" }
 ```
 
 将生成器入口放入 `name-generator/src/main.scoop`。它先核对接口的导出身份，再向编译器查询实际类型的名称。
@@ -102,18 +138,18 @@ scoop run app --release --generator "demo.name=$PWD/demo-name"
 
 ## CI 与发布
 
-[CI](.github/workflows/ci.yml) 在推送到 `main` 和拉取请求时运行，在 Linux x86-64、Linux ARM64、macOS ARM64 和 Windows x86-64 上执行 `test.sh`。Windows 使用 Git Bash、`sco` 和 MSVC 开发环境。打包作业检查四个发行包，并用协议客户端验证本地模拟的注册表发布。
+[CI](.github/workflows/ci.yml) 在推送到 `main` 和拉取请求时运行，在 Linux x86-64、Linux ARM64、macOS ARM64 和 Windows x86-64 上执行 `test.sh`。Windows 使用 Git Bash、`sco` 和 MSVC 开发环境。打包作业向临时本地注册表发布四个包，按坐标安装三个生成器，再运行示例验证自动发现。候选包作业还会模拟协议客户端的注册表发布。
 
 [Release](.github/workflows/release.yml) 沿用 Scoop 的单包标签。手工运行仅生成候选包。只有推送与清单版本匹配的标签才会上传到注册表。标签对应的提交已有成功的主分支 CI 时会复用该结果。集成测试 Cone 不发布。
 
 | Cone | 标签示例 |
 | --- | --- |
-| 协议客户端 | `scoop/scoop.generator/v0.1.0` |
+| 协议客户端 | `scoop/scoop.generator/v0.1.1` |
 | 编解码 | `scoop/scoop-codec-generator/v0.1.0` |
 | 命令行 | `scoop/scoop-cli-generator/v0.1.0` |
 | 数据库 | `scoop/scoop-db-generator/v0.1.0` |
 
-第一次发布应先发布客户端。三个工具在本地使用路径依赖，发布后依赖注册表中的 `scoop:scoop.generator`。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+请先发布 `scoop:scoop.generator` 0.1.1，再发布三个工具。它们在本地使用路径依赖，打包后通过注册表获取支持多个名称的客户端。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
 
 ## 许可
 

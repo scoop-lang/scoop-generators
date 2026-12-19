@@ -13,7 +13,7 @@ if [ "${OS:-}" = Windows_NT ]; then
     bin=$(cygpath -m "$bin")
 fi
 
-"$driver" fmt --check . fixtures/*.scoop
+"$driver" fmt --check . fixtures/*.scoop examples/*.scoop
 "$driver" check generator --release --tests "$@"
 "$driver" test generator --release "$@"
 for name in codec cli db; do

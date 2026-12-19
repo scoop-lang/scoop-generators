@@ -140,6 +140,20 @@ private class ProtocolTests {
     }
 
     @Test
+    fun acceptsOnlyDeclaredNames() {
+        for (names in [["test", "other"], ["other", "test"]]) {
+            val output = Output()
+            runGenerator(names, Input(request()), output) { _ -> Some("{}") }
+            assertEquals(2L, readFrame(output.source()).field("result").items("bodies").size)
+        }
+        val output = Output()
+        runGenerator(["other", "third"], Input(request()), output) { _ ->
+            throw IllegalStateException()
+        }
+        assertEquals(-32602L, readFrame(output.source()).field("error").field("code").asLong())
+    }
+
+    @Test
     fun rejectsInvalidRequests() {
         for (
             (request, code) in [

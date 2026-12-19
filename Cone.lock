@@ -11,7 +11,7 @@ coordinate = "scoop:scoop-cli-generator:0.1.0"
 kind = "executable"
 dependencies = [
     "scoop:scoop.core:0.1.0",
-    "scoop:scoop.generator:0.1.0",
+    "scoop:scoop.generator:0.1.1",
     "scoop:scoop.json:0.1.1",
     "scoop:scoop.std:0.1.1",
 ]
@@ -32,7 +32,7 @@ kind = "sysroot"
 name = "scoop.core"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.generator:0.1.0"
+coordinate = "scoop:scoop.generator:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -99,7 +99,7 @@ coordinate = "scoop:scoop-codec-generator:0.1.0"
 kind = "executable"
 dependencies = [
     "scoop:scoop.core:0.1.0",
-    "scoop:scoop.generator:0.1.0",
+    "scoop:scoop.generator:0.1.1",
     "scoop:scoop.json:0.1.1",
     "scoop:scoop.std:0.1.1",
 ]
@@ -120,7 +120,7 @@ kind = "sysroot"
 name = "scoop.core"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.generator:0.1.0"
+coordinate = "scoop:scoop.generator:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -187,7 +187,7 @@ coordinate = "scoop:scoop-db-generator:0.1.0"
 kind = "executable"
 dependencies = [
     "scoop:scoop.core:0.1.0",
-    "scoop:scoop.generator:0.1.0",
+    "scoop:scoop.generator:0.1.1",
     "scoop:scoop.json:0.1.1",
     "scoop:scoop.std:0.1.1",
 ]
@@ -208,7 +208,7 @@ kind = "sysroot"
 name = "scoop.core"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.generator:0.1.0"
+coordinate = "scoop:scoop.generator:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -268,7 +268,7 @@ sha256 = "1f45e988e19dfb4fb5aeb4987eb5b76a447bff60e00de882bb3d29732705fd24"
 root = "generator"
 purpose = "production"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop.generator:0.1.0"
+root-coordinate = "scoop:scoop.generator:0.1.1"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.core:0.1.0"
@@ -281,7 +281,7 @@ kind = "sysroot"
 name = "scoop.core"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.generator:0.1.0"
+coordinate = "scoop:scoop.generator:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -341,7 +341,7 @@ sha256 = "1f45e988e19dfb4fb5aeb4987eb5b76a447bff60e00de882bb3d29732705fd24"
 root = "generator"
 purpose = "test"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop.generator:0.1.0"
+root-coordinate = "scoop:scoop.generator:0.1.1"
 
 [[resolutions.nodes]]
 coordinate = "scoop:scoop.core:0.1.0"
@@ -354,7 +354,7 @@ kind = "sysroot"
 name = "scoop.core"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop.generator:0.1.0"
+coordinate = "scoop:scoop.generator:0.1.1"
 kind = "library"
 dependencies = [
     "scoop:scoop.core:0.1.0",
