@@ -94,7 +94,7 @@ fun main() {
 package demo
 
 public interface HasName<T> {
-    public fun typeName(): String
+    public fun typeName(): String !{}
 }
 
 @GenerateWith("demo.name", ["HasName<Int>"])
