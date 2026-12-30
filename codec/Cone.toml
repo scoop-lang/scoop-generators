@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop-codec-generator"
-version = "0.1.0"
+version = "0.2.0"
 kind = "executable"
 description = "从 Scoop 类型和 Serialize 注解生成 ValueEncoder 与 ValueDecoder 方法体"
 categories = ["tools", "serialization"]
@@ -19,6 +19,6 @@ generator = "scoop.codec"
 
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.std" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
-"scoop:scoop.json" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
-"scoop:scoop.generator" = { path = "../generator", version = "0.1.0" }
+"scoop:scoop.std" = { version = "0.2.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.json" = { version = "0.2.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.generator" = { path = "../generator", version = "0.2.0" }
