@@ -1,6 +1,6 @@
 # scoop-generators
 
-用 Scoop 实现的 generator 协议 v2 客户端和三个可独立运行的宿主程序。工作区使用 Scoop 0.1.1 验证。
+用 Scoop 实现的 generator 协议 v2 客户端和三个可独立运行的宿主程序。工作区使用 Scoop `0.2.0-alpha.1` 和 `0.2.0` 基础库验证。
 
 | 包坐标 | 安装后的 `@GenerateWith` 名称 | 负责的工作 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ scoop test integration --release \
 ```toml
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.generator" = { path = "../scoop-generators/generator", version = "0.1.0" }
+"scoop:scoop.generator" = { path = "../scoop-generators/generator", version = "0.2.0" }
 ```
 
 将生成器入口放入 `name-generator/src/main.scoop`。它先核对接口的导出身份，再向编译器查询实际类型的名称。
@@ -134,12 +134,12 @@ scoop run app --release --generator "demo.name=$PWD/demo-name"
 
 | Cone | 标签示例 |
 | --- | --- |
-| 协议客户端 | `scoop/scoop.generator/v0.1.0` |
-| 编解码 | `scoop/scoop-codec-generator/v0.1.0` |
+| 协议客户端 | `scoop/scoop.generator/v0.2.0` |
+| 编解码 | `scoop/scoop-codec-generator/v0.2.0` |
 | 命令行 | `scoop/scoop-cli-generator/v0.1.0` |
 | 数据库 | `scoop/scoop-db-generator/v0.1.0` |
 
-三个工具在本地使用路径依赖，打包后依赖已发布的 `scoop:scoop.generator` 0.1.0。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+三个工具在本地通过路径依赖协议客户端，打包后使用注册表依赖。发布 0.2.0 时，先发布 `scoop:scoop.generator`，确认注册表能解析该版本后再发布 `scoop:scoop-codec-generator`。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
 
 ## 许可
 

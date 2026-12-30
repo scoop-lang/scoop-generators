@@ -19,6 +19,6 @@ generator = "scoop.db"
 
 [dependencies]
 "scoop:scoop.core" = "0.1.0"
-"scoop:scoop.std" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
-"scoop:scoop.json" = { version = "0.1.0", registry = "https://registry.scoop-lang.org/" }
-"scoop:scoop.generator" = { path = "../generator", version = "0.1.0" }
+"scoop:scoop.std" = { version = "0.2.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.json" = { version = "0.2.0", registry = "https://registry.scoop-lang.org/" }
+"scoop:scoop.generator" = { path = "../generator", version = "0.2.0" }

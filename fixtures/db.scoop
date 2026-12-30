@@ -1,4 +1,4 @@
-//! dep: scoop:scoop.db:0.1.1
+//! dep: scoop:scoop.db:0.2.0
 import scoop.db.row.*
 
 struct Record(@DbColumn(ignore = true) val value: Long) {
