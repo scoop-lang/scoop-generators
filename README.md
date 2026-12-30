@@ -136,10 +136,10 @@ scoop run app --release --generator "demo.name=$PWD/demo-name"
 | --- | --- |
 | 协议客户端 | `scoop/scoop.generator/v0.2.0` |
 | 编解码 | `scoop/scoop-codec-generator/v0.2.0` |
-| 命令行 | `scoop/scoop-cli-generator/v0.1.0` |
-| 数据库 | `scoop/scoop-db-generator/v0.1.0` |
+| 命令行 | `scoop/scoop-cli-generator/v0.2.0` |
+| 数据库 | `scoop/scoop-db-generator/v0.2.0` |
 
-三个工具在本地通过路径依赖协议客户端，打包后使用注册表依赖。发布 0.2.0 时，先发布 `scoop:scoop.generator`，确认注册表能解析该版本后再发布 `scoop:scoop-codec-generator`。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+三个工具在本地通过路径依赖协议客户端，打包后使用注册表依赖。发布 0.2.0 时，先发布 `scoop:scoop.generator`，确认注册表能解析该版本后再分别发布编解码、命令行和数据库三个生成器。正式发布使用仓库 Actions 变量 `R2_BUCKET_NAME`、`R2_ENDPOINT_URL` 和密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
 
 ## 许可
 

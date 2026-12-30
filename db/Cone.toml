@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop-db-generator"
-version = "0.1.0"
+version = "0.2.0"
 kind = "executable"
 description = "从 Scoop 记录和 DbColumn 注解生成数据库行读取与写入方法体"
 categories = ["tools", "database"]

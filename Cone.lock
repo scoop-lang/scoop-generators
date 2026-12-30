@@ -4,10 +4,10 @@ format = 2
 root = "cli"
 purpose = "production"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop-cli-generator:0.1.0"
+root-coordinate = "scoop:scoop-cli-generator:0.2.0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop-cli-generator:0.1.0"
+coordinate = "scoop:scoop-cli-generator:0.2.0"
 kind = "executable"
 dependencies = [
     "scoop:scoop.core:0.1.0",
@@ -180,10 +180,10 @@ sha256 = "7783a48bf24f1a3a6e64fd5b83e5c842c7949b1d4b8911785a0be8155564a31d"
 root = "db"
 purpose = "production"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop-db-generator:0.1.0"
+root-coordinate = "scoop:scoop-db-generator:0.2.0"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop-db-generator:0.1.0"
+coordinate = "scoop:scoop-db-generator:0.2.0"
 kind = "executable"
 dependencies = [
     "scoop:scoop.core:0.1.0",
